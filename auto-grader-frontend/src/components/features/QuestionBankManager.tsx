@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { toast } from 'sonner';
-//import axios from 'axios';
+import axios from 'axios';
 
 // Định nghĩa kiểu dữ liệu
 interface Question {
@@ -82,6 +82,10 @@ export default function QuestionBankManager() {
         }
     };
     const filteredQuestions = questions.filter(q => q.content.toLowerCase().includes(searchTerm.toLowerCase()) || q.topic.toLowerCase().includes(searchTerm.toLowerCase()));
+    
+    useEffect(() => {
+        fetchQuestions();
+    }, []);
 
     return (
         <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in zoom-in-95 duration-500">

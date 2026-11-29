@@ -12,6 +12,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import AITutorModal from './AITutorModal'; // Import Component vừa tạo
 import html2pdf from 'html2pdf.js';
 import VoiceRecorder from '@/components/ui/VoiceRecorder';
+import { SIGNALR_HUB_URL } from '@/lib/apiConfig';
+
 // 🔥 ĐỊNH NGHĨA KIỂU DỮ LIỆU
 interface GradingDetail {
     questionNumber?: number;

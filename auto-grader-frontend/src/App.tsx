@@ -1,6 +1,6 @@
 ﻿import { useState } from 'react'
 import { Button } from "@/components/ui/button"
-import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Home as HomeIcon } from "lucide-react"
+import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Home as HomeIcon, Database  } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import Login from './pages/Login'

@@ -193,7 +193,7 @@ export default function StudentLeaderboard() {
                     <div className="text-center py-16 text-slate-400">Chưa có dữ liệu xếp hạng.</div>
                 ) : (
                     <div className="divide-y divide-slate-50">
-                        {filtered.map((student, index) => {
+                        {filtered.map((student) => {
                             const rankGlobal = leaderboard.findIndex(e => e.studentCode === student.studentCode) + 1;
                             const style = getRankStyle(student.currentRank);
                             const isMe = student.studentCode === currentUserCode;
