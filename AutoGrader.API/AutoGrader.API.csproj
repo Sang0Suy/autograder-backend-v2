@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <UserSecretsId>d243628f-9cad-41f6-93eb-a0a49feff338</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

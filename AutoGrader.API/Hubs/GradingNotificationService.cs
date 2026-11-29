@@ -17,9 +17,8 @@ namespace AutoGrader.API.Hubs
         {
             if (string.IsNullOrEmpty(teacherId)) return;
 
-            // 🔥 Thay thế Clients.All thành Clients.Group
-            // Chỉ gửi tín hiệu vào đúng "phòng" của giáo viên đó
             await _hubContext.Clients.Group(teacherId).SendAsync("ReceiveGradingUpdate", resultId);
+            await _hubContext.Clients.Group(teacherId).SendAsync("ReceiveNotification", $"Đã chấm xong bài nộp #{resultId}");
         }
         public async Task NotifyQueueUpdateAsync(int pendingCount)
         {

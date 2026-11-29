@@ -1,13 +1,13 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 
 namespace AutoGrader.API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [Authorize(Roles = "Student")] // Chỉ cho phép học sinh dùng tính năng này
+    [Authorize]
     public class TutorController : ControllerBase
     {
         private readonly IHttpClientFactory _httpClientFactory;
@@ -19,9 +19,43 @@ namespace AutoGrader.API.Controllers
             _configuration = configuration;
         }
 
+        private (string apiKey, string apiUrl) GetGeminiConfig()
+        {
+            var apiKeys = _configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>();
+            var activeKey = apiKeys?.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k))
+                ?? _configuration["GeminiAI:ApiKey"]
+                ?? _configuration["AIKeys:Gemini"];
+
+            if (string.IsNullOrWhiteSpace(activeKey))
+                throw new InvalidOperationException("Chưa cấu hình Gemini API Key.");
+
+            var apiUrl = _configuration["GeminiAI:Url"];
+            if (string.IsNullOrWhiteSpace(apiUrl))
+                apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=";
+
+            return (activeKey, apiUrl);
+        }
+
+        private static string ExtractGeminiText(string responseString)
+        {
+            using var doc = JsonDocument.Parse(responseString);
+            if (!doc.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+                throw new InvalidOperationException("Gemini không trả về nội dung hợp lệ.");
+
+            var first = candidates[0];
+            if (!first.TryGetProperty("content", out var content) ||
+                !content.TryGetProperty("parts", out var parts) ||
+                parts.GetArrayLength() == 0)
+            {
+                throw new InvalidOperationException("Phản hồi từ Gemini không có nội dung text.");
+            }
+
+            return parts[0].GetProperty("text").GetString() ?? string.Empty;
+        }
+
         public class ChatMessage
         {
-            public string Role { get; set; } = string.Empty; // "user" hoặc "model"
+            public string Role { get; set; } = string.Empty;
             public string Text { get; set; } = string.Empty;
         }
 
@@ -30,73 +64,68 @@ namespace AutoGrader.API.Controllers
             public int QuestionNumber { get; set; }
             public string StudentAnswer { get; set; } = string.Empty;
             public string AiFeedback { get; set; } = string.Empty;
-            public List<ChatMessage> History { get; set; } = new List<ChatMessage>();
+            public List<ChatMessage> History { get; set; } = new();
             public string NewMessage { get; set; } = string.Empty;
         }
 
         [HttpPost("ask")]
+        [Authorize(Roles = "Student")]
         public async Task<IActionResult> AskTutor([FromBody] TutorRequest request)
         {
+            if (string.IsNullOrWhiteSpace(request.NewMessage))
+                return BadRequest(new { message = "Tin nhắn không được để trống." });
+
             try
             {
-                var apiKeys = _configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>();
-                var apiUrl = _configuration["GeminiAI:Url"];
-                var activeKey = apiKeys?.FirstOrDefault() ?? _configuration["GeminiAI:ApiKey"];
+                var (activeKey, apiUrl) = GetGeminiConfig();
 
-                // 1. Nhúng bối cảnh vào System Prompt ngầm
                 string systemInstruction = $@"
                     Bạn là một gia sư AI thân thiện, kiên nhẫn và khuyến khích học sinh.
                     Học sinh đang hỏi bạn về Câu số {request.QuestionNumber} trong bài kiểm tra của họ.
                     - BÀI LÀM CỦA HỌC SINH: '{request.StudentAnswer}'
                     - ĐÁNH GIÁ CỦA HỆ THỐNG TRƯỚC ĐÓ: '{request.AiFeedback}'
-                    
+
                     Quy tắc cốt lõi:
                     1. Xưng 'thầy/cô' hoặc 'mình', gọi học sinh là 'em' hoặc 'bạn'.
                     2. KHÔNG BAO GIỜ giải hộ hoặc đưa đáp án ngay lập tức. Hãy đặt câu hỏi gợi mở để học sinh tự nhận ra cái sai.
                     3. Giải thích ngắn gọn, dễ hiểu, dùng biểu tượng cảm xúc (emoji) thân thiện.
                     4. Trả lời bằng định dạng Markdown.";
 
-                // 2. Định dạng Lịch sử Chat cho Gemini (Bắt buộc dùng "user" và "model")
-                var contents = new List<object>();
-
-                // Tin nhắn đầu tiên: Bơm bối cảnh (Context)
-                contents.Add(new { role = "user", parts = new[] { new { text = systemInstruction } } });
-                contents.Add(new { role = "model", parts = new[] { new { text = "Chào em! Thầy/cô đã nắm được bài làm của em rồi. Em có thắc mắc gì về câu này nào?" } } });
-
-                // Nạp lịch sử trò chuyện
-                foreach (var msg in request.History)
+                var contents = new List<object>
                 {
-                    contents.Add(new { role = msg.Role, parts = new[] { new { text = msg.Text } } });
+                    new { role = "user", parts = new[] { new { text = systemInstruction } } },
+                    new { role = "model", parts = new[] { new { text = "Chào em! Thầy/cô đã nắm được bài làm của em rồi. Em có thắc mắc gì về câu này nào?" } } }
+                };
+
+                if (request.History != null)
+                {
+                    foreach (var msg in request.History)
+                    {
+                        var role = msg.Role == "model" ? "model" : "user";
+                        contents.Add(new { role, parts = new[] { new { text = msg.Text } } });
+                    }
                 }
 
-                // Nạp tin nhắn mới nhất
                 contents.Add(new { role = "user", parts = new[] { new { text = request.NewMessage } } });
 
-                var requestBody = new { contents = contents };
-                var jsonContent = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
-
-                // 3. Gửi cho Gemini
+                var jsonContent = new StringContent(JsonSerializer.Serialize(new { contents }), Encoding.UTF8, "application/json");
                 var client = _httpClientFactory.CreateClient("GeminiClient");
                 var response = await client.PostAsync($"{apiUrl}{activeKey}", jsonContent);
-                response.EnsureSuccessStatusCode();
-
                 var responseString = await response.Content.ReadAsStringAsync();
-                using var document = JsonDocument.Parse(responseString);
 
-                var aiTextResponse = document.RootElement
-                    .GetProperty("candidates")[0]
-                    .GetProperty("content")
-                    .GetProperty("parts")[0]
-                    .GetProperty("text").GetString();
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, new { message = $"Lỗi từ Gemini: {responseString}" });
 
-                return Ok(new { reply = aiTextResponse });
+                return Ok(new { reply = ExtractGeminiText(responseString) });
             }
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = $"Gia sư AI đang bận: {ex.Message}" });
             }
         }
+
         [HttpPost("voice-to-text")]
+        [Authorize(Roles = "Admin,Teacher")]
         public async Task<IActionResult> ConvertVoiceToText(IFormFile audioFile)
         {
             if (audioFile == null || audioFile.Length == 0)
@@ -104,62 +133,38 @@ namespace AutoGrader.API.Controllers
 
             try
             {
-                // 1. Đọc file Audio thành Base64
+                var (activeKey, apiUrl) = GetGeminiConfig();
+
                 using var ms = new MemoryStream();
                 await audioFile.CopyToAsync(ms);
-                var audioBytes = ms.ToArray();
-                var base64Audio = Convert.ToBase64String(audioBytes);
-
-                // Xác định mime type (thường trình duyệt Chrome gửi lên là audio/webm)
-                var mimeType = audioFile.ContentType ?? "audio/webm";
-
-                // 2. Chuẩn bị payload gửi cho Gemini 1.5 (Pro hoặc Flash đều hỗ trợ Audio)
-                var apiKey = "YOUR_GEMINI_API_KEY"; // Thay bằng cấu hình lấy từ appsettings.json của bạn
-                var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={apiKey}";
+                var base64Audio = Convert.ToBase64String(ms.ToArray());
+                var mimeType = string.IsNullOrWhiteSpace(audioFile.ContentType) ? "audio/webm" : audioFile.ContentType;
 
                 var payload = new
                 {
                     contents = new[]
                     {
-                    new
-                    {
-                        parts = new object[]
+                        new
                         {
-                            new { text = "Nghe đoạn ghi âm lời nhận xét của giáo viên. Hãy bóc băng và viết lại thành một đoạn văn nhận xét chuyên nghiệp, chuẩn mực sư phạm để gửi cho học sinh. Tự động sửa các lỗi diễn đạt lủng củng (nếu có). Chỉ trả về nội dung nhận xét, không thêm lời chào hay giải thích." },
-                            new
+                            parts = new object[]
                             {
-                                inline_data = new
-                                {
-                                    mime_type = mimeType,
-                                    data = base64Audio
-                                }
+                                new { text = "Nghe đoạn ghi âm lời nhận xét của giáo viên. Hãy bóc băng và viết lại thành một đoạn văn nhận xét chuyên nghiệp, chuẩn mực sư phạm để gửi cho học sinh. Tự động sửa các lỗi diễn đạt lủng củng (nếu có). Chỉ trả về nội dung nhận xét, không thêm lời chào hay giải thích." },
+                                new { inline_data = new { mime_type = mimeType, data = base64Audio } }
                             }
                         }
                     }
-                }
                 };
 
-                // 3. Gửi Request lên Gemini
-                using var client = new HttpClient();
+                var client = _httpClientFactory.CreateClient("GeminiClient");
                 var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                var response = await client.PostAsync(url, content);
-
+                var response = await client.PostAsync($"{apiUrl}{activeKey}", content);
                 var responseString = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
-                {
-                    return StatusCode(500, $"Lỗi từ Gemini: {responseString}");
-                }
+                    return StatusCode((int)response.StatusCode, $"Lỗi từ Gemini: {responseString}");
 
-                // 4. Bóc tách Text trả về
-                using var doc = JsonDocument.Parse(responseString);
-                var generatedText = doc.RootElement
-                    .GetProperty("candidates")[0]
-                    .GetProperty("content")
-                    .GetProperty("parts")[0]
-                    .GetProperty("text").GetString();
-
-                return Ok(new { text = generatedText?.Trim() });
+                var generatedText = ExtractGeminiText(responseString);
+                return Ok(new { text = generatedText.Trim() });
             }
             catch (Exception ex)
             {

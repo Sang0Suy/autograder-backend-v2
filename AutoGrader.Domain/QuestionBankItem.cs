@@ -9,7 +9,7 @@ namespace AutoGrader.Domain
     {
         [BsonId]
         [BsonRepresentation(BsonType.ObjectId)]
-        public string Id { get; set; }
+        public string? Id { get; set; }
 
         public string Content { get; set; } // Nội dung câu hỏi
 

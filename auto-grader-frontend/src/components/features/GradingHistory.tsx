@@ -176,7 +176,7 @@ export default function GradingHistory() {
     }, [])
 
     useEffect(() => {
-        const backendUrl = "https://autograder-backend-sang.onrender.com/gradingHub";
+        const backendUrl = SIGNALR_HUB_URL;
         const connection = new HubConnectionBuilder()
             .withUrl(backendUrl, {
                 accessTokenFactory: () => localStorage.getItem('token') || ""

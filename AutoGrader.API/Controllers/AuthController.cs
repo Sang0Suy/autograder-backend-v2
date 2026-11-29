@@ -210,7 +210,32 @@ namespace AutoGrader.API.Controllers
         }
 
         // ==========================================
-        // 5. ĐỔI MẬT KHẨU
+        // 4.5. LẤY THÔNG TIN HỒ SƠ TỪ MONGODB (MỚI)
+        // ==========================================
+        [HttpGet("profile/{username}")]
+        public async Task<IActionResult> GetProfile(string username)
+        {
+            string safeUsername = username?.Trim() ?? "";
+            var users = await _userRepository.GetAllAsync();
+            var user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase));
+
+            if (user == null)
+            {
+                return NotFound(new { message = $"Không tìm thấy tài khoản '{safeUsername}'!" });
+            }
+
+            return Ok(new
+            {
+                username = user.Username,
+                fullName = user.FullName ?? "",
+                email = user.Email ?? "",
+                phone = user.Phone ?? "",
+                role = user.Role ?? ""
+            });
+        }
+
+        // ==========================================
+        // 5. ĐỔI MẬT KHẨU (GIỮ NGUYÊN 100% HỒ SƠ CŨ)
         // ==========================================
         [HttpPost("change-password")]
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordDto dto)
@@ -221,7 +246,6 @@ namespace AutoGrader.API.Controllers
 
             if (user == null)
             {
-                // 🔥 In thẳng tên Username ra để dễ bắt bệnh nếu React gửi sai
                 return NotFound(new { message = $"Không tìm thấy tài khoản '{safeUsername}' trong Database!" });
             }
 
@@ -231,10 +255,18 @@ namespace AutoGrader.API.Controllers
                 return BadRequest(new { message = "Mật khẩu hiện tại không chính xác!" });
             }
 
+            // Chỉ thay đổi đúng trường PasswordHash, giữ nguyên FullName, Email, Phone, Role, AllowedClasses
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
             await _userRepository.UpdateAsync(user.Id!, user);
 
-            return Ok(new { message = "Đổi mật khẩu thành công!" });
+            // Trả về kèm thông tin hồ sơ hiện có để Frontend đồng bộ không bị mất
+            return Ok(new
+            {
+                message = "Đổi mật khẩu thành công!",
+                fullName = user.FullName ?? "",
+                email = user.Email ?? "",
+                phone = user.Phone ?? ""
+            });
         }
 
         // ==========================================
@@ -252,18 +284,21 @@ namespace AutoGrader.API.Controllers
                 return NotFound(new { message = $"Không tìm thấy tài khoản '{safeUsername}' trong Database!" });
             }
 
-            user.FullName = dto.FullName;
-            user.Email = dto.Email;
-            user.Phone = dto.Phone;
+            if (!string.IsNullOrWhiteSpace(dto.FullName))
+            {
+                user.FullName = dto.FullName.Trim();
+            }
+            user.Email = dto.Email?.Trim() ?? user.Email;
+            user.Phone = dto.Phone?.Trim() ?? user.Phone;
 
             await _userRepository.UpdateAsync(user.Id!, user);
 
             return Ok(new
             {
                 message = "Cập nhật hồ sơ thành công!",
-                fullName = user.FullName,
-                email = user.Email,
-                phone = user.Phone
+                fullName = user.FullName ?? "",
+                email = user.Email ?? "",
+                phone = user.Phone ?? ""
             });
         }
     }

@@ -5,8 +5,8 @@ import './index.css'
 import axios from 'axios'
 
 // 🔥 Lấy tự động URL từ file .env, nếu quên tạo file .env thì tự dùng link dự phòng
-axios.defaults.baseURL = import.meta.env.VITE_API_URL || 'https://autograder-backend-sang.onrender.com';
-
+import { API_BASE_URL } from './lib/apiConfig';
+axios.defaults.baseURL = API_BASE_URL;
 // ================= CẤU HÌNH AXIOS TOÀN CỤC =================
 // 1. Tự động gắn Token vào tất cả các gói tin gửi xuống C#
 axios.interceptors.request.use((config) => {

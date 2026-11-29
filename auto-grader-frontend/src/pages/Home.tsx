@@ -1,12 +1,18 @@
 ﻿import { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Sparkles, ShieldCheck, Zap, Star, Users, Eye, PlayCircle } from "lucide-react";
+import { ArrowRight, Sparkles, ShieldCheck, Zap, Star, Users, Eye, PlayCircle, LayoutDashboard } from "lucide-react";
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
 export default function Home() {
     const navigate = useNavigate();
     const [visitCount, setVisitCount] = useState(12458);
+
+    // 🔥 KIỂM TRA TRẠNG THÁI ĐĂNG NHẬP TỪ LOCALSTORAGE
+    const [isAuthenticated] = useState(() => !!localStorage.getItem('token'));
+    const [userRole] = useState(() => localStorage.getItem('role') || '');
+    const [username] = useState(() => localStorage.getItem('ReferenceId') || '');
+
     const [feedbacks, setFeedbacks] = useState([
         // Dữ liệu dự phòng trong lúc chờ API
         { customerName: "Cô Nguyễn Thu Hà", role: "Giáo viên Ngữ Văn", content: "Hệ thống cực kỳ tuyệt vời!", rating: 5 }
@@ -35,7 +41,7 @@ export default function Home() {
 
     return (
         <div className="min-h-screen bg-slate-50 selection:bg-indigo-100 selection:text-indigo-900 font-sans overflow-hidden">
-            {/* Background Blobs (Tinh tế, không quá lố) */}
+            {/* Background Blobs */}
             <div className="fixed top-[-10%] left-[-5%] w-[500px] h-[500px] bg-indigo-200/40 rounded-full blur-[120px] pointer-events-none"></div>
             <div className="fixed bottom-[-10%] right-[-5%] w-[600px] h-[600px] bg-emerald-200/30 rounded-full blur-[120px] pointer-events-none"></div>
 
@@ -50,9 +56,28 @@ export default function Home() {
                         <span className="hidden md:flex items-center text-sm font-bold text-slate-500 bg-slate-100 px-4 py-2 rounded-full">
                             <Eye className="w-4 h-4 mr-2 text-indigo-500" /> {visitCount.toLocaleString('vi-VN')} lượt truy cập
                         </span>
-                        <Button onClick={() => navigate('/login')} className="bg-slate-900 hover:bg-indigo-600 text-white rounded-full font-bold px-8 h-11 transition-all shadow-md hover:shadow-xl">
-                            Đăng Nhập
-                        </Button>
+
+                        {/* 🔥 NẾU ĐÃ ĐĂNG NHẬP THÌ HIỆN NÚT VÀO BẢNG ĐIỀU KHIỂN */}
+                        {isAuthenticated ? (
+                            <div className="flex items-center gap-3">
+                                <span className="hidden sm:inline-block text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3.5 py-1.5 rounded-full">
+                                    👋 {username || userRole}
+                                </span>
+                                <Button
+                                    onClick={() => navigate('/app')}
+                                    className="bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white rounded-full font-bold px-6 h-11 transition-all shadow-md hover:shadow-xl"
+                                >
+                                    <LayoutDashboard className="w-4 h-4 mr-2" /> Vào Bảng Điều Khiển
+                                </Button>
+                            </div>
+                        ) : (
+                            <Button
+                                onClick={() => navigate('/login')}
+                                className="bg-slate-900 hover:bg-indigo-600 text-white rounded-full font-bold px-8 h-11 transition-all shadow-md hover:shadow-xl"
+                            >
+                                Đăng Nhập
+                            </Button>
+                        )}
                     </div>
                 </div>
             </nav>
@@ -75,8 +100,11 @@ export default function Home() {
                         Hệ thống tự động đọc đề, xáo trộn mã đề, chấm điểm trắc nghiệm lẫn tự luận và đưa ra lộ trình học tập cá nhân hóa cho từng học sinh chỉ trong vài giây.
                     </p>
                     <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4 animate-in fade-in slide-in-from-bottom-8 duration-700 delay-300">
-                        <Button onClick={() => navigate('/login')} className="w-full sm:w-auto h-14 px-8 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-black text-lg shadow-lg hover:shadow-indigo-500/30 transition-all hover:-translate-y-1">
-                            Bắt đầu dùng thử miễn phí <ArrowRight className="w-5 h-5 ml-2" />
+                        <Button
+                            onClick={() => navigate(isAuthenticated ? '/app' : '/login')}
+                            className="w-full sm:w-auto h-14 px-8 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-black text-lg shadow-lg hover:shadow-indigo-500/30 transition-all hover:-translate-y-1"
+                        >
+                            {isAuthenticated ? 'Tiếp tục làm việc ngay' : 'Bắt đầu dùng thử miễn phí'} <ArrowRight className="w-5 h-5 ml-2" />
                         </Button>
                         <Button variant="outline" className="w-full sm:w-auto h-14 px-8 rounded-full bg-white border-slate-200 text-slate-700 font-bold text-lg hover:bg-slate-50 shadow-sm transition-all">
                             <PlayCircle className="w-5 h-5 mr-2 text-indigo-600" /> Xem Video Demo

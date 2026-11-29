@@ -2,14 +2,44 @@ import { useState, useRef, useEffect } from 'react';
 import { MessageCircle, X, Send, Bot, Loader2 } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-// import axios from 'axios';
+import axios from 'axios';
 
 interface ChatMessage {
     id: string;
     role: 'user' | 'bot';
     content: string;
 }
+// Hàm tự động tách dòng, tạo bullet point và in đậm từ văn bản của Gemini
+const formatMessage = (text: string) => {
+    // Đảm bảo các dấu * tạo danh sách luôn được đẩy xuống dòng mới
+    const normalizedText = text.replace(/\s+\*\s+/g, '\n• ');
 
+    return normalizedText.split('\n').map((line, lineIndex) => {
+        const trimmedLine = line.trim();
+        if (!trimmedLine) return <div key={lineIndex} className="h-2" />; // Khoảng nghỉ giữa các đoạn
+
+        // Đổi dấu * ở đầu dòng thành chấm tròn •
+        const cleanLine = trimmedLine.replace(/^\*\s+/, '• ');
+
+        // Tách và chuyển đổi các cụm **chữ in đậm** thành thẻ <strong>
+        const parts = cleanLine.split(/(\*\*.*?\*\*)/g);
+
+        return (
+            <p key={lineIndex} className="mb-1.5 last:mb-0 leading-relaxed">
+                {parts.map((part, partIndex) => {
+                    if (part.startsWith('**') && part.endsWith('**')) {
+                        return (
+                            <strong key={partIndex} className="font-bold text-indigo-950">
+                                {part.slice(2, -2)}
+                            </strong>
+                        );
+                    }
+                    return part;
+                })}
+            </p>
+        );
+    });
+};
 export default function SupportChatbot() {
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState<ChatMessage[]>([
@@ -36,15 +66,11 @@ export default function SupportChatbot() {
         setInputText('');
         setIsTyping(true);
 
-        try {
-            // TODO: Gọi API Backend C# (Semantic Kernel + Gemini API)
-            // const response = await axios.post('/api/Chatbot/ask', { message: userMsg.content });
-            // const botReply = response.data.reply;
-
-            // Giả lập delay phản hồi của AI
-            await new Promise(resolve => setTimeout(resolve, 1500));
-            const botReply = "Đây là phản hồi mẫu từ hệ thống. Khi Backend C# hoàn thiện, dữ liệu từ Gemini sẽ được trả về tại đây!";
-
+       try {
+            const response = await axios.post('/api/Chatbot/ask', {
+                message: userMsg.content
+            });
+            const botReply = response.data?.reply || "Mình chưa nhận được phản hồi từ AI.";
             setMessages(prev => [...prev, { id: Date.now().toString(), role: 'bot', content: botReply }]);
         } catch {
             setMessages(prev => [...prev, { id: Date.now().toString(), role: 'bot', content: 'Xin lỗi, hệ thống AI đang bận. Vui lòng thử lại sau.' }]);
@@ -86,8 +112,11 @@ export default function SupportChatbot() {
                                         <Bot className="w-4 h-4 text-indigo-600" />
                                     </div>
                                 )}
-                                <div className={`px-4 py-2.5 rounded-2xl max-w-[80%] text-sm font-medium leading-relaxed ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-sm' : 'bg-white text-slate-700 border border-slate-200 shadow-sm rounded-tl-sm'}`}>
-                                    {msg.content}
+                                <div className={`px-4 py-3 rounded-2xl max-w-[85%] text-sm font-medium ${msg.role === 'user'
+                                        ? 'bg-indigo-600 text-white rounded-tr-sm whitespace-pre-line'
+                                        : 'bg-white text-slate-700 border border-slate-200 shadow-sm rounded-tl-sm'
+                                    }`}>
+                                    {msg.role === 'bot' ? formatMessage(msg.content) : msg.content}
                                 </div>
                             </div>
                         ))}

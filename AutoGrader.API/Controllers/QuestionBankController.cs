@@ -1,20 +1,17 @@
 ﻿using AutoGrader.Application.Interfaces;
 using AutoGrader.Domain;
 using AutoGrader.Domain.Entities;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 
 namespace AutoGrader.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize(Roles = "Admin,Teacher")]
     public class QuestionBankController : ControllerBase
     {
         private readonly IRepository<QuestionBankItem> _questionRepo;
-        // Giả sử bạn có RubricRepo để lưu đề thi đã trộn
         private readonly IRepository<Rubric> _rubricRepo;
 
         public QuestionBankController(IRepository<QuestionBankItem> questionRepo, IRepository<Rubric> rubricRepo)
@@ -23,14 +20,18 @@ namespace AutoGrader.API.Controllers
             _rubricRepo = rubricRepo;
         }
 
-        // 1. Thêm câu hỏi mới vào ngân hàng
         [HttpPost("add")]
         public async Task<IActionResult> AddQuestion([FromBody] QuestionBankItem question)
         {
+            if (string.IsNullOrWhiteSpace(question.Content) || string.IsNullOrWhiteSpace(question.Subject))
+                return BadRequest("Nội dung và môn học không được để trống.");
+
             try
             {
+                question.Id = null;
+                question.CreatedAt = DateTime.UtcNow;
                 await _questionRepo.CreateAsync(question);
-                return Ok(new { message = "Đã thêm câu hỏi vào ngân hàng thành công!" });
+                return Ok(new { message = "Đã thêm câu hỏi vào ngân hàng thành công!", question });
             }
             catch (Exception ex)
             {
@@ -38,86 +39,82 @@ namespace AutoGrader.API.Controllers
             }
         }
 
-        // 2. Lấy toàn bộ câu hỏi (có thể thêm filter)
         [HttpGet("all")]
         public async Task<IActionResult> GetAllQuestions()
         {
             var questions = await _questionRepo.GetAllAsync();
-            return Ok(questions);
+            return Ok(questions.OrderByDescending(q => q.CreatedAt));
         }
 
-        // 3. API Siêu cấp: Tự động trộn đề thi từ Ngân hàng
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> DeleteQuestion(string id)
+        {
+            var existing = await _questionRepo.GetByIdAsync(id);
+            if (existing == null) return NotFound("Không tìm thấy câu hỏi.");
+
+            await _questionRepo.DeleteAsync(id);
+            return Ok(new { message = "Đã xóa câu hỏi." });
+        }
+
         public class GenerateTestRequest
         {
-            public string Title { get; set; }
-            public string Subject { get; set; }
+            public string Title { get; set; } = string.Empty;
+            public string Subject { get; set; } = string.Empty;
             public int EasyCount { get; set; }
             public int MediumCount { get; set; }
             public int HardCount { get; set; }
-            public int NumberOfVersions { get; set; } = 1; // Số lượng mã đề cần sinh (mặc định 1)
+            public int NumberOfVersions { get; set; } = 1;
         }
 
         [HttpPost("generate-test")]
         public async Task<IActionResult> GenerateTestFromBank([FromBody] GenerateTestRequest request)
         {
+            if (request.NumberOfVersions < 1 || request.NumberOfVersions > 20)
+                return BadRequest("Số mã đề phải từ 1 đến 20.");
+
             try
             {
                 var allQuestions = await _questionRepo.GetAllAsync();
-
-                // Lọc câu hỏi theo môn học
-                var subjectQuestions = allQuestions.Where(q => q.Subject.Equals(request.Subject, StringComparison.OrdinalIgnoreCase)).ToList();
+                var subjectQuestions = allQuestions
+                    .Where(q => !string.IsNullOrEmpty(q.Subject) &&
+                                q.Subject.Equals(request.Subject.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
                 var easyPool = subjectQuestions.Where(q => q.DifficultyLevel == "Dễ").ToList();
                 var mediumPool = subjectQuestions.Where(q => q.DifficultyLevel == "Trung Bình").ToList();
-                var hardPool = subjectQuestions.Where(q => q.DifficultyLevel == "Khó").ToList();
+                var hardPool = subjectQuestions.Where(q => q.DifficultyLevel == "Khó" || q.DifficultyLevel == "Cực Khó").ToList();
 
-                // Kiểm tra xem kho có đủ câu hỏi không
                 if (easyPool.Count < request.EasyCount || mediumPool.Count < request.MediumCount || hardPool.Count < request.HardCount)
-                {
                     return BadRequest("Ngân hàng không đủ câu hỏi theo cấu trúc bạn yêu cầu!");
-                }
 
                 var generatedTests = new List<Rubric>();
-                var random = new Random();
 
-                // Sinh ra N mã đề khác nhau
                 for (int v = 0; v < request.NumberOfVersions; v++)
                 {
-                    // Trộn ngẫu nhiên và lấy đủ số lượng
-                    var selectedEasy = easyPool.OrderBy(x => random.Next()).Take(request.EasyCount).ToList();
-                    var selectedMedium = mediumPool.OrderBy(x => random.Next()).Take(request.MediumCount).ToList();
-                    var selectedHard = hardPool.OrderBy(x => random.Next()).Take(request.HardCount).ToList();
+                    var selectedEasy = easyPool.OrderBy(_ => Random.Shared.Next()).Take(request.EasyCount);
+                    var selectedMedium = mediumPool.OrderBy(_ => Random.Shared.Next()).Take(request.MediumCount);
+                    var selectedHard = hardPool.OrderBy(_ => Random.Shared.Next()).Take(request.HardCount);
 
-                    // Gộp chung lại và trộn ngẫu nhiên thứ tự câu hỏi
                     var finalQuestions = selectedEasy.Concat(selectedMedium).Concat(selectedHard)
-                                                     .OrderBy(x => random.Next())
-                                                     .ToList();
+                        .OrderBy(_ => Random.Shared.Next())
+                        .ToList();
 
-                    // Chuyển đổi thành cấu trúc QuestionItem của bạn
-                    var rubricQuestions = new List<QuestionItem>();
-                    for (int i = 0; i < finalQuestions.Count; i++)
+                    var rubricQuestions = finalQuestions.Select((q, i) => new QuestionItem
                     {
-                        var q = finalQuestions[i];
-                        rubricQuestions.Add(new QuestionItem
-                        {
-                            Order = i + 1, // Sửa từ QuestionNumber thành Order
-                            Content = q.Content,
-                            QuestionType = q.QuestionType,
-                            Options = q.QuestionType == "MultipleChoice" ? string.Join("|", q.Options) : "",
-                            CorrectAnswer = q.CorrectAnswer,
-                            MaxScore = q.DefaultScore,
-                            Difficulty = q.DifficultyLevel // Ánh xạ độ khó
-                        });
-                    }
+                        Order = i + 1,
+                        Content = q.Content,
+                        QuestionType = q.QuestionType,
+                        Options = q.QuestionType == "MultipleChoice" && q.Options != null ? string.Join("|", q.Options) : "",
+                        CorrectAnswer = q.CorrectAnswer,
+                        MaxScore = q.DefaultScore,
+                        Difficulty = q.DifficultyLevel
+                    }).ToList();
 
-                    // KHÔNG CẦN TÍNH TỔNG ĐIỂM Ở ĐÂY NỮA VÌ RUBRIC SẼ TỰ ĐỘNG TÍNH
-
-                    // Tạo đối tượng Đề thi (Rubric) mới
                     var newRubric = new Rubric
                     {
                         Title = request.NumberOfVersions > 1 ? $"{request.Title} - Mã đề 0{v + 1}" : request.Title,
-                        // BỎ DÒNG TotalScore ĐI
                         CreatedAt = DateTime.UtcNow,
+                        CreatedBy = User.Identity?.Name,
                         Questions = rubricQuestions
                     };
 

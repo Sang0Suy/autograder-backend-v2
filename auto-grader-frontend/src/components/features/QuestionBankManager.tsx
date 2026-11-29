@@ -34,71 +34,53 @@ export default function QuestionBankManager() {
     });
     const [isGenerating, setIsGenerating] = useState(false);
     const fetchQuestions = async () => {
-        //setIsLoading(true);
         try {
-            // Giả lập Dữ liệu (Mock Data) để bạn test UI trước. Sau khi API C# hoàn thiện, thay bằng: axios.get('/api/QuestionBank/all')
-            const mockData: Question[] = [
-                { id: '1', content: 'Tính đạo hàm của hàm số y = x^2', questionType: 'MultipleChoice', subject: 'Toán', topic: 'Đạo hàm', difficultyLevel: 'Dễ', defaultScore: 1 },
-                { id: '2', content: 'Giải phương trình bậc hai: x^2 - 4x + 4 = 0', questionType: 'Essay', subject: 'Toán', topic: 'Đại số', difficultyLevel: 'Trung Bình', defaultScore: 2 },
-                { id: '3', content: 'Sự kiện Vịnh Bắc Bộ xảy ra năm nào?', questionType: 'MultipleChoice', subject: 'Lịch Sử', topic: 'Lịch sử thế giới', difficultyLevel: 'Dễ', defaultScore: 1 },
-            ];
-            setQuestions(mockData);
-        } catch{
+            const res = await axios.get('/api/QuestionBank/all');
+            setQuestions(Array.isArray(res.data) ? res.data : []);
+        } catch {
             toast.error("Lỗi khi tải ngân hàng câu hỏi.");
-        } finally {
-            //setIsLoading(false);
         }
     };
-    // Lấy dữ liệu khi Component load
-    useEffect(() => {
-        // eslint-disable-next-line
-        fetchQuestions();
-    }, []);
 
-    // Hàm xử lý Thêm Câu hỏi
     const handleAddQuestion = async () => {
         if (!newQuestion.content.trim() || !newQuestion.topic.trim()) {
             toast.error("Vui lòng nhập đủ nội dung và chủ đề câu hỏi!");
             return;
         }
-
         try {
             const payload = {
                 ...newQuestion,
-                options: newQuestion.questionType === 'MultipleChoice' ? newQuestion.options.split('|').map(o => o.trim()) : []
+                defaultScore: Number(newQuestion.defaultScore) || 1.0,
+                options: newQuestion.questionType === 'MultipleChoice'
+                    ? newQuestion.options.split('|').map(o => o.trim()).filter(Boolean)
+                    : []
             };
-            console.log(payload);
-            // Gọi API C# (Khi Backend đã sẵn sàng)
-            // await axios.post('/api/QuestionBank/add', payload);
+            await axios.post('/api/QuestionBank/add', payload);
 
             toast.success("Đã thêm câu hỏi vào ngân hàng!");
             setIsAddModalOpen(false);
-            fetchQuestions(); // Cập nhật lại danh sách
+            setNewQuestion({
+                content: '', questionType: 'MultipleChoice', subject: 'Toán', topic: '', difficultyLevel: 'Trung Bình', defaultScore: 1.0, options: '', correctAnswer: ''
+            });
+            fetchQuestions();
         } catch {
             toast.error("Lỗi khi thêm câu hỏi!");
         }
     };
 
-    // Hàm xử lý Sinh Đề Thi tự động
     const handleGenerateTest = async () => {
         setIsGenerating(true);
         const toastId = toast.loading("🤖 AI đang tự động trộn đề...");
-
         try {
-            // Gọi API C# (Khi Backend đã sẵn sàng)
-            // const res = await axios.post('/api/QuestionBank/generate-test', genConfig);
-
-            // Giả lập Delay 2 giây
-            await new Promise(resolve => setTimeout(resolve, 2000));
-
+            await axios.post('/api/QuestionBank/generate-test', genConfig);
             toast.success(`Tạo thành công ${genConfig.numberOfVersions} mã đề! Hãy sang tab "Quản Lý Barem" để xem chi tiết.`, { id: toastId });
-        } catch {
-            toast.error("Kho dữ liệu không đủ câu hỏi để đáp ứng cấu trúc này!", { id: toastId });
+        } catch (err: any) {
+            const msg = err?.response?.data || "Kho dữ liệu không đủ câu hỏi để đáp ứng cấu trúc này!";
+            toast.error(typeof msg === 'string' ? msg : "Lỗi khi trộn đề!", { id: toastId });
         } finally {
             setIsGenerating(false);
         }
     };
-
     const filteredQuestions = questions.filter(q => q.content.toLowerCase().includes(searchTerm.toLowerCase()) || q.topic.toLowerCase().includes(searchTerm.toLowerCase()));
 
     return (

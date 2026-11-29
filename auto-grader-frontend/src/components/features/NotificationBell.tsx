@@ -2,6 +2,7 @@
 import { Bell, CheckCircle2, Info } from 'lucide-react';
 import * as signalR from '@microsoft/signalr';
 import { toast } from 'sonner';
+import { SIGNALR_HUB_URL } from '@/lib/apiConfig';
 
 interface Notification {
     id: string;
@@ -18,8 +19,13 @@ export default function NotificationBell() {
 
     useEffect(() => {
         // 1. Khởi tạo kết nối SignalR tới Backend (Đổi URL cổng cho khớp với Backend C# của bạn)
+        const token = localStorage.getItem('token');
+        if (!token) return;
+
         const connection = new signalR.HubConnectionBuilder()
-            .withUrl("https://localhost:7196/gradingHub") // TODO: Đổi thành URL chạy BE thật
+            .withUrl(SIGNALR_HUB_URL, {
+                accessTokenFactory: () => localStorage.getItem('token') || ''
+            })
             .withAutomaticReconnect()
             .build();
 
@@ -27,7 +33,6 @@ export default function NotificationBell() {
             .then(() => console.log("🔔 SignalR Connected for Notifications"))
             .catch(err => console.error("SignalR Connection Error: ", err));
 
-        // 2. Lắng nghe sự kiện từ C# (Ví dụ: tên sự kiện là "ReceiveNotification" hoặc "GradingCompleted")
         connection.on("ReceiveNotification", (message: string) => {
             const newNotif: Notification = {
                 id: Date.now().toString(),
@@ -37,8 +42,6 @@ export default function NotificationBell() {
             };
             setNotifications(prev => [newNotif, ...prev]);
             setUnreadCount(prev => prev + 1);
-
-            // Hiện thêm cái toast nhỏ gọn ở góc
             toast(message, { icon: '🔔' });
         });
 

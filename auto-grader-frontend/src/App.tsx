@@ -1,7 +1,7 @@
 ﻿import { useState } from 'react'
 import { Button } from "@/components/ui/button"
-import { LogOut, PlayCircle, UserCircle, Star, Cloud } from "lucide-react" // Đã gom gọn các icon import
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter} from "@/components/ui/dialog"
+import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Home as HomeIcon } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import Login from './pages/Login'
 import UploadStation from './components/features/UploadStation'
@@ -15,14 +15,16 @@ import Home from './pages/Home'
 import ProfileModal from './components/features/ProfileModal'
 import FeedbackModal from './components/features/FeedbackModal'
 import { Toaster, toast } from 'sonner'
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom'
 import PlagiarismDashboard from './components/features/PlagiarismDashboard'
-import NotificationBell from './components/features/NotificationBell'; // Sửa đường dẫn nếu bạn để ở thư mục khác
-import { ShieldAlert } from 'lucide-react' // Thêm icon này vào danh sách import lucide-react
-import OfflineScanner from './components/features/OfflineScanner';
-import EcosystemSync from './components/features/EcosystemSync';
-import SupportChatbot from './components/features/SupportChatbot';
-type TabType = 'upload' | 'rubric' | 'history' | 'class' | 'account' | 'plagiarism' | 'scanner' | 'sync';
+import NotificationBell from './components/features/NotificationBell'
+import OfflineScanner from './components/features/OfflineScanner'
+import EcosystemSync from './components/features/EcosystemSync'
+import SupportChatbot from './components/features/SupportChatbot'
+import QuestionBankManager from './components/features/QuestionBankManager'
+
+
+type TabType = 'upload' | 'rubric' | 'history' | 'class' | 'account' | 'plagiarism' | 'scanner' | 'sync' | 'questionBank';
 
 // Giao diện chính sau khi đăng nhập
 function MainApp() {
@@ -112,17 +114,19 @@ function MainApp() {
                 {/* 🔥 HEADER ĐÃ ĐƯỢC DỌN DẸP SẠCH SẼ - KHÔNG OVERFLOW CẮT MENU */}
                 <div className="sticky top-2 md:top-4 z-50 flex flex-col xl:flex-row items-center justify-between bg-white/80 backdrop-blur-2xl p-4 md:p-6 rounded-[2rem] shadow-[0_10px_40px_rgb(0,0,0,0.08)] border border-white print:hidden relative gap-4 md:gap-6 transition-all">
 
-                    {/* 1. LỚP BACKGROUND ĐƯỢC TÁCH RIÊNG (Cắt gọn gàng theo viền bo tròn) */}
+                    {/* 1. LỚP BACKGROUND ĐƯỢC TÁCH RIÊNG */}
                     <div className="absolute inset-0 rounded-[2rem] overflow-hidden pointer-events-none -z-10">
                         <div className="absolute top-0 left-0 w-64 h-64 bg-gradient-to-br from-indigo-100 to-blue-50 rounded-full blur-3xl opacity-70 -translate-x-1/3 -translate-y-1/3"></div>
                     </div>
 
-                    {/* 2. LỚP NỘI DUNG BÊN TRÊN (Menu, Nút bấm, Thông báo - Không bị cắt) */}
+                    {/* 2. LỚP NỘI DUNG BÊN TRÊN */}
                     <div className="flex items-center justify-between w-full xl:w-auto">
-                        <div className="cursor-pointer" onClick={() => navigate('/')}>
-                            <h1 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
-                                AutoGrader System <span className="inline-block animate-bounce ml-1">🤖</span>
-                            </h1>
+                        <div>
+                            <Link to="/" title="Về trang chủ" className="cursor-pointer hover:opacity-85 transition-opacity block">
+                                <h1 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
+                                    AutoGrader System <span className="inline-block animate-bounce ml-1">🤖</span>
+                                </h1>
+                            </Link>
                             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 mt-1.5">
                                 <p className="text-slate-500 font-medium text-sm whitespace-nowrap">Hệ thống tự động chấm điểm bằng AI</p>
                                 <span className="px-3 py-1 bg-indigo-100/80 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200/60 shadow-sm backdrop-blur-sm w-fit">
@@ -217,8 +221,23 @@ function MainApp() {
                                 <Cloud className="w-4 h-4 mr-2" /> Đồng Bộ LMS
                             </Button>
                         )}
-
+                        {userRole !== 'Student' && (
+                            <Button
+                                onClick={() => switchTab('questionBank')}
+                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'questionBank' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
+                                variant={activeTab === 'questionBank' ? 'default' : 'outline'}
+                            >
+                                <Database className="w-4 h-4 mr-2" /> Ngân Hàng Đề
+                            </Button>
+                        )}
                         <div className="hidden xl:flex items-center pl-4 ml-2 border-l border-slate-200/60 gap-2 relative z-50">
+                            <Link
+                                to="/"
+                                className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-full transition-colors"
+                            >
+                                <HomeIcon className="w-4 h-4" />
+                                <span>Trang chủ</span>
+                            </Link>
                             <Button variant="ghost" onClick={() => setIsFeedbackModalOpen(true)} className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-full font-bold px-4">
                                 <Star className="w-4 h-4 mr-2" /> Đánh giá
                             </Button>
@@ -239,17 +258,14 @@ function MainApp() {
                 <div className="min-h-[600px] print:p-0 print:border-none print:shadow-none print:bg-white animate-in slide-in-from-bottom-4 duration-500 fade-in">
                     {activeTab === 'upload' && <UploadStation />}
                     {activeTab === 'rubric' && userRole !== 'Student' && <RubricManager />}
-
-                    {/* 🔥 CHO PHÉP RENDER GRADING HISTORY MÀ KHÔNG BỊ CHẶN */}
                     {activeTab === 'history' && <GradingHistory />}
-
-                    {/* 🔥 TÁCH BIỆT GIAO DIỆN HỌC SINH VÀ GIÁO VIÊN Ở TAB CLASS */}
                     {activeTab === 'class' && userRole === 'Student' && <StudentDashboard />}
                     {activeTab === 'class' && userRole !== 'Student' && <ClassManager />}
                     {activeTab === 'plagiarism' && userRole !== 'Student' && <PlagiarismDashboard />}
                     {activeTab === 'account' && userRole !== 'Student' && <AccountManager />}
                     {activeTab === 'scanner' && <OfflineScanner />}
                     {activeTab === 'sync' && userRole !== 'Student' && <EcosystemSync />}
+                    {activeTab === 'questionBank' && userRole !== 'Student' && <QuestionBankManager />}
                 </div>
             </div>
 
@@ -284,7 +300,6 @@ function MainApp() {
                 </DialogContent>
             </Dialog>
 
-            {/* 🔥 XÓA BỚT 1 TOASTER BỊ DƯ Ở ĐÂY ĐỂ TRÁNH THÔNG BÁO HIỆN 2 LẦN */}
             <Toaster richColors position="top-right" />
 
             {/* 🔥 MODAL HỒ SƠ & ĐỔI MẬT KHẨU */}
@@ -303,7 +318,7 @@ function MainApp() {
                 onClose={() => setIsFeedbackModalOpen(false)}
                 userData={{
                     username: localStorage.getItem('ReferenceId') || 'User',
-                    fullName: localStorage.getItem('FullName') || '', // Nếu có lưu FullName trong localStorage
+                    fullName: localStorage.getItem('FullName') || '',
                     role: userRole
                 }}
             />
@@ -312,7 +327,6 @@ function MainApp() {
     )
 }
 
-// Bọc toàn bộ AppKiemDo trong Router
 function App() {
     return (
         <BrowserRouter>

@@ -13,12 +13,28 @@ namespace AutoGrader.Infrastructure.Repositories
     {
         private readonly IMongoCollection<T> _collection;
 
+        // 🔥 Giữ 1 kết nối MongoClient duy nhất trên RAM, không phải tra cứu lại DNS mỗi lần gọi API
+        private static IMongoClient? _sharedClient;
+        private static readonly object _lock = new object();
+
         public MongoRepository(IOptions<MongoDbSettings> mongoDbSettings)
         {
-            var mongoClient = new MongoClient(mongoDbSettings.Value.ConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase(mongoDbSettings.Value.DatabaseName);
+            if (_sharedClient == null)
+            {
+                lock (_lock)
+                {
+                    if (_sharedClient == null)
+                    {
+                        var settings = MongoClientSettings.FromConnectionString(mongoDbSettings.Value.ConnectionString);
+                        settings.ConnectTimeout = TimeSpan.FromSeconds(30);
+                        settings.ServerSelectionTimeout = TimeSpan.FromSeconds(30);
+                        _sharedClient = new MongoClient(settings);
+                    }
+                }
+            }
 
-            _collection = mongoDatabase.GetCollection<T>(typeof(T).Name);
+            var mongoDatabase = _sharedClient.GetDatabase(mongoDbSettings.Value.DatabaseName);
+            _collection = mongoDatabase.GetCollection<T>(typeof(T).Name + "s"); // Giữ nguyên tên collection hiện tại của bạn ở dòng 21
         }
 
         public async Task<IEnumerable<T>> GetAllAsync()
