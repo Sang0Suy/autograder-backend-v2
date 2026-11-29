@@ -34,7 +34,7 @@ namespace AutoGrader.Infrastructure.Repositories
             }
 
             var mongoDatabase = _sharedClient.GetDatabase(mongoDbSettings.Value.DatabaseName);
-            _collection = mongoDatabase.GetCollection<T>(typeof(T).Name + "s"); // Giữ nguyên tên collection hiện tại của bạn ở dòng 21
+            _collection = mongoDatabase.GetCollection<T>(typeof(T).Name);
         }
 
         public async Task<IEnumerable<T>> GetAllAsync()
