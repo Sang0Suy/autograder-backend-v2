@@ -69,16 +69,14 @@ namespace AutoGrader.API.Controllers
                 var teacher = await GetCurrentTeacherAsync();
                 if (teacher == null) return Unauthorized();
 
-                if (teacher.AllowedClasses == null || !teacher.AllowedClasses.Any())
-                {
-                    return Ok(new List<Student>());
-                }
-
-                var allowedClasses = teacher.AllowedClasses.Select(c => c.ToLower().Trim()).ToList();
+                var username = User.Identity?.Name ?? string.Empty;
+                var allowedClasses = (teacher.AllowedClasses ?? new List<string>())
+                    .Select(c => c.ToLower().Trim())
+                    .ToList();
 
                 students = students.Where(s =>
-                    !string.IsNullOrWhiteSpace(s.ClassName) &&
-                    allowedClasses.Contains(s.ClassName.ToLower().Trim())
+                    (!string.IsNullOrWhiteSpace(s.CreatedBy) && s.CreatedBy.Equals(username, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(s.ClassName) && allowedClasses.Contains(s.ClassName.ToLower().Trim()))
                 );
             }
             else if (role == AppRoles.Student)

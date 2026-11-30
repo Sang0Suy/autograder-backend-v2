@@ -413,18 +413,28 @@ export default function ClassManager() {
                 const bstr = evt.target?.result; const workbook = XLSX.read(bstr, { type: 'binary' })
                 const worksheet = workbook.Sheets[workbook.SheetNames[0]]
                 const rawData: Record<string, string | number>[] = XLSX.utils.sheet_to_json(worksheet)
-                const newStudents: Student[] = rawData.map((row) => ({
+                const newStudents = rawData.map((row) => ({
                     studentCode: String(row["Mã Học Sinh"] || row["studentCode"] || row["StudentCode"] || "").trim(),
                     fullName: String(row["Họ và Tên"] || row["fullName"] || row["FullName"] || "").trim(),
-                    className: String(row["Lớp"] || row["className"] || row["ClassName"] || "Chưa xếp lớp").trim()
+                    className: String(row["Lớp"] || row["className"] || row["ClassName"] || "Chưa xếp lớp").trim(),
+                    classId: ""
                 })).filter(s => s.fullName !== "" && s.studentCode !== "")
 
                 if (newStudents.length === 0) return toast.warning("Không tìm thấy dữ liệu hợp lệ!")
                 toast.promise(axios.post('/api/Students/import', newStudents), {
                     loading: '📁 Đang truyền dữ liệu...',
-                    success: () => { fetchData(); return `Nhập thành công!` },
-                    error: () => '❌ Lỗi server khi import!'
+                    success: () => { fetchData(); return `Nhập thành công ${newStudents.length} học sinh!` },
+                    error: (err) => {
+                        if (axios.isAxiosError(err)) {
+                            const data = err.response?.data;
+                            if (typeof data === 'string') return `❌ ${data}`;
+                            if (data?.message) return `❌ ${data.message}`;
+                            if (data?.title) return `❌ ${data.title}`;
+                        }
+                        return '❌ Lỗi server khi import!';
+                    }
                 })
+
             } catch { toast.error("File Excel không đúng định dạng!") }
             finally { setIsImporting(false); if (fileInputRef.current) fileInputRef.current.value = '' }
         }
