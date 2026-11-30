@@ -6,6 +6,12 @@ import { Label } from "@/components/ui/label";
 import { User, Lock, Save, Loader2, Phone, Mail, Palette, Upload, Check, Sparkles } from "lucide-react";
 import { toast } from 'sonner';
 import axios from 'axios';
+import {
+    THEME_OPTIONS,
+    PRESET_AVATARS,
+    applyThemeToDocument,
+    type ThemeType
+} from '@/lib/themes';
 
 interface ProfileModalProps {
     isOpen: boolean;
@@ -17,291 +23,6 @@ interface ProfileModalProps {
         phone?: string;
         role: string;
     };
-}
-
-type ThemeType = 'default' | 'anime' | 'cyber' | 'pixel' | 'math';
-
-const THEME_OPTIONS: { id: ThemeType; name: string; badge: string; desc: string; previewClass: string }[] = [
-    {
-        id: 'default',
-        name: 'Mặc Định',
-        badge: '✨ Glass',
-        desc: 'Kính mờ hiện đại, sáng sủa',
-        previewClass: 'bg-gradient-to-br from-indigo-500 to-blue-500 text-white'
-    },
-    {
-        id: 'anime',
-        name: 'Anime Sakura',
-        badge: '🌸 Anime',
-        desc: 'Hồng anh đào & tím pastel mộng mơ',
-        previewClass: 'bg-gradient-to-br from-pink-400 via-rose-400 to-purple-500 text-white'
-    },
-    {
-        id: 'cyber',
-        name: 'Công Nghệ Hóa',
-        badge: '⚡ Sci-Fi',
-        desc: 'Mạch điện tử & viền Neon phát sáng',
-        previewClass: 'bg-gradient-to-br from-slate-900 via-cyan-900 to-blue-950 text-cyan-300 border border-cyan-400'
-    },
-    {
-        id: 'pixel',
-        name: 'Pixel 8-Bit',
-        badge: '👾 Retro',
-        desc: 'Phong cách game 8-bit cổ điển',
-        previewClass: 'bg-amber-400 text-slate-900 border-2 border-slate-900 shadow-[3px_3px_0px_#0f172a]'
-    },
-    {
-        id: 'math',
-        name: 'Số Học & Logic',
-        badge: '📐 π ∑ √x',
-        desc: 'Giấy kẻ ô kỹ thuật & ký hiệu toán học',
-        previewClass: 'bg-gradient-to-br from-blue-600 to-teal-600 text-white'
-    }
-];
-
-const PRESET_AVATARS = [
-    { label: 'Anime Boy', url: 'https://api.dicebear.com/7.x/adventurer/svg?seed=Haru&backgroundColor=ffdfbf' },
-    { label: 'Anime Girl', url: 'https://api.dicebear.com/7.x/adventurer/svg?seed=Sakura&backgroundColor=ffd5dc' },
-    { label: 'Cyber Bot', url: 'https://api.dicebear.com/7.x/bottts/svg?seed=CyberAI&backgroundColor=b6e3f4' },
-    { label: 'Mecha Tech', url: 'https://api.dicebear.com/7.x/bottts/svg?seed=Nexus&backgroundColor=c0aede' },
-    { label: 'Pixel Hero', url: 'https://api.dicebear.com/7.x/pixel-art/svg?seed=Knight&backgroundColor=ffdfbf' },
-    { label: 'Pixel Mage', url: 'https://api.dicebear.com/7.x/pixel-art/svg?seed=Wizard&backgroundColor=d1d4f9' },
-    { label: 'Nhà Toán Học', url: 'https://api.dicebear.com/7.x/notionists/svg?seed=Euler&backgroundColor=c0aede' },
-    { label: 'Giáo Sư Số', url: 'https://api.dicebear.com/7.x/notionists/svg?seed=Gauss&backgroundColor=b6e3f4' },
-];
-
-// Hàm kích hoạt CSS chủ đề (Đã khóa an toàn position cho Modal & Header)
-function applyThemeToDocument(theme: ThemeType) {
-    const fontId = 'autograder-google-fonts';
-    if (!document.getElementById(fontId)) {
-        const link = document.createElement('link');
-        link.id = fontId;
-        link.rel = 'stylesheet';
-        link.href = 'https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,600;0,700;1,600&family=JetBrains+Mono:wght@500;700;800&family=Lora:ital,wght@0,500;0,600;0,700;1,600&family=Quicksand:wght@600;700&display=swap';
-        document.head.appendChild(link);
-    }
-
-    const styleId = 'autograder-custom-theme';
-    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = styleId;
-        document.head.appendChild(styleEl);
-    }
-
-    document.documentElement.setAttribute('data-ag-theme', theme);
-
-    if (theme === 'default') {
-        styleEl.innerHTML = '';
-        return;
-    }
-
-    if (theme === 'anime') {
-        styleEl.innerHTML = `
-            body, div.fixed.inset-0.-z-20 {
-                background: linear-gradient(135deg, #ffe4e6 0%, #fae8ff 50%, #e0e7ff 100%) !important;
-                font-family: 'Quicksand', sans-serif !important;
-            }
-            body::before {
-                content: "🌸  ✨  🎀  🌸  ✨  🎀  🌸";
-                position: fixed;
-                top: 10px;
-                left: 50%;
-                transform: translateX(-50%);
-                font-size: 15px;
-                letter-spacing: 10px;
-                opacity: 0.65;
-                pointer-events: none;
-                z-index: 40;
-            }
-            div.rounded-\\[2rem\\], div.rounded-3xl, [role="dialog"] {
-                background: rgba(255, 250, 252, 0.94) !important;
-                border: 2px solid #f9a8d4 !important;
-                box-shadow: 0 12px 32px rgba(236, 72, 153, 0.16) !important;
-            }
-            h1, h2, h3:not(.text-white) {
-                color: #9d174d !important;
-                font-family: 'Quicksand', sans-serif !important;
-            }
-            button.bg-indigo-600, button.from-indigo-600 {
-                background: linear-gradient(135deg, #ec4899 0%, #a855f7 100%) !important;
-                border-color: #f472b6 !important;
-                color: #ffffff !important;
-            }
-        `;
-    } else if (theme === 'cyber') {
-        styleEl.innerHTML = `
-            body, div.fixed.inset-0.-z-20 {
-                background-color: #040914 !important;
-                background-image: 
-                    radial-gradient(circle at 50% 0%, rgba(6, 182, 212, 0.22), transparent 65%),
-                    linear-gradient(to right, rgba(6, 182, 212, 0.08) 1px, transparent 1px),
-                    linear-gradient(to bottom, rgba(6, 182, 212, 0.08) 1px, transparent 1px) !important;
-                background-size: 100% 100%, 36px 36px, 36px 36px !important;
-                color: #e2e8f0 !important;
-                font-family: 'Chakra Petch', sans-serif !important;
-            }
-            h1, h2, h3, h4 {
-                font-family: 'Chakra Petch', sans-serif !important;
-                letter-spacing: 0.02em !important;
-                color: #38bdf8 !important;
-                text-shadow: 0 0 10px rgba(56, 189, 248, 0.3) !important;
-            }
-            .text-4xl, .text-3xl, .text-2xl, td span.font-black {
-                font-family: 'JetBrains Mono', monospace !important;
-            }
-            div.rounded-\\[2rem\\], div.rounded-3xl, [role="dialog"] {
-                background: rgba(10, 18, 36, 0.95) !important;
-                border: 1.5px solid #06b6d4 !important;
-                box-shadow: 0 0 24px rgba(6, 182, 212, 0.22), inset 0 0 14px rgba(6, 182, 212, 0.06) !important;
-            }
-            div.rounded-2xl, div.rounded-xl, table, thead tr, tbody tr, select, input {
-                background-color: rgba(15, 23, 42, 0.92) !important;
-                border-color: rgba(34, 211, 238, 0.35) !important;
-                color: #f8fafc !important;
-            }
-            .text-slate-900, .text-slate-800, .text-slate-700, label {
-                color: #f1f5f9 !important;
-            }
-            .text-slate-600, .text-slate-500, .text-slate-400 {
-                color: #94a3b8 !important;
-            }
-            .text-indigo-600, .text-indigo-700, td.text-indigo-600 {
-                color: #22d3ee !important;
-            }
-            /* Giữ chữ đậm rõ nét cho các nút/badge nền sáng */
-            span.bg-amber-100, span.bg-emerald-100, span.bg-blue-100, span.bg-red-100, span.bg-indigo-100,
-            button.bg-slate-100, button.bg-emerald-50, td button {
-                color: #0f172a !important;
-                font-weight: 700 !important;
-            }
-            button.bg-indigo-600, button.from-indigo-600, button.bg-slate-900 {
-                background: linear-gradient(90deg, #0284c7 0%, #06b6d4 100%) !important;
-                border: 1px solid #67e8f9 !important;
-                color: #040914 !important;
-                font-weight: 800 !important;
-                box-shadow: 0 0 15px rgba(34, 211, 238, 0.45) !important;
-            }
-            .bg-white, .bg-white\\/60, .bg-white\\/70, .bg-white\\/80, .bg-white\\/85, .bg-white\\/90, .bg-slate-50\\/60 {
-                background-color: rgba(15, 23, 42, 0.92) !important;
-            }
-        `;
-    } else if (theme === 'pixel') {
-        styleEl.innerHTML = `
-            body, div.fixed.inset-0.-z-20 {
-                background-color: #fef3c7 !important;
-                background-image: radial-gradient(#d97706 1.2px, transparent 1.2px) !important;
-                background-size: 18px 18px !important;
-                font-family: 'Courier New', Courier, monospace !important;
-            }
-            /* Chỉ đổi màu nền kem cho thẻ div, KHÔNG ghi đè màu nền của button */
-            div.rounded-\\[2rem\\], div.rounded-3xl, div.rounded-2xl, div.rounded-xl, [role="dialog"] {
-                border-radius: 0.35rem !important;
-                border: 2.5px solid #0f172a !important;
-                box-shadow: 5px 5px 0px #0f172a !important;
-                background-color: #fffbeb !important;
-            }
-            button, a.rounded-full, select, input {
-                border-radius: 0.3rem !important;
-                border: 2px solid #0f172a !important;
-                box-shadow: 3px 3px 0px #0f172a !important;
-            }
-            button.bg-slate-900, button.bg-indigo-600 {
-                background-color: #4f46e5 !important;
-                color: #ffffff !important;
-            }
-        `;
-    } else if (theme === 'math') {
-        styleEl.innerHTML = `
-            /* 1. Giấy kẻ ô ly Kỹ thuật & Phông chữ Lora chuẩn tiếng Việt */
-            body, div.fixed.inset-0.-z-20 {
-                background-color: #f4f9fd !important;
-                background-image: 
-                    linear-gradient(to right, rgba(2, 132, 199, 0.1) 1px, transparent 1px),
-                    linear-gradient(to bottom, rgba(2, 132, 199, 0.1) 1px, transparent 1px),
-                    linear-gradient(to right, rgba(2, 132, 199, 0.22) 1.5px, transparent 1.5px),
-                    linear-gradient(to bottom, rgba(2, 132, 199, 0.22) 1.5px, transparent 1.5px) !important;
-                background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px !important;
-                font-family: 'Lora', serif !important;
-            }
-            h1, h2, h3, h4 {
-                font-family: 'Lora', serif !important;
-            }
-            .text-white, .bg-slate-900 h3, .from-slate-800 h3, [class*="from-slate-"] h3, [class*="bg-slate-9"] h3 {
-                color: #ffffff !important;
-            }
-            .text-4xl, .text-3xl, .text-2xl {
-                font-family: 'JetBrains Mono', 'Lora', monospace !important;
-            }
-            /* 2. TUYỆT ĐỐI KHÔNG GHI ĐÈ position CỦA MODAL & HEADER ĐỂ TRÁNH TỤT KHUNG */
-            div.rounded-\\[2rem\\], div.rounded-3xl, [role="dialog"] {
-                background: rgba(255, 255, 255, 0.96) !important;
-                border: 2px solid #0284c7 !important;
-                border-radius: 0.85rem !important;
-                box-shadow: 5px 5px 0px rgba(2, 132, 199, 0.2) !important;
-            }
-            /* 3. Đa dạng hóa công thức Toán học dưới chân các thẻ nội dung (Trừ Modal & Header) */
-            div.rounded-\\[2rem\\]:not(.sticky):not([role="dialog"])::after {
-                display: block;
-                text-align: right;
-                margin-top: 8px;
-                font-family: 'Lora', serif;
-                font-style: italic;
-                font-size: 11px;
-                font-weight: 700;
-                color: #0284c7;
-                opacity: 0.65;
-                pointer-events: none;
-                content: "e^(iπ) + 1 = 0   |   Euler";
-            }
-            div:nth-of-type(1) > div.rounded-\\[2rem\\]:not(.sticky)::after,
-            .grid > div:nth-child(1).rounded-\\[2rem\\]::after {
-                content: "∫₀^∞ e^(−x²) dx = √π / 2   (Gauss)";
-            }
-            div:nth-of-type(2) > div.rounded-\\[2rem\\]:not(.sticky)::after,
-            .grid > div:nth-child(2).rounded-\\[2rem\\]::after {
-                content: "sin²α + cos²α = 1   |   c² = a² + b²";
-            }
-            div:nth-of-type(3) > div.rounded-\\[2rem\\]:not(.sticky)::after,
-            .grid > div:nth-child(3).rounded-\\[2rem\\]::after {
-                content: "Δ = b² − 4ac   |   x = (−b ± √Δ) / 2a";
-            }
-            div:nth-of-type(4) > div.rounded-\\[2rem\\]:not(.sticky)::after,
-            .grid > div:nth-child(4).rounded-\\[2rem\\]::after {
-                content: "∑(n=1→∞) 1/n² = π²/6   |   lim(x→0) sin(x)/x = 1";
-            }
-            .grid > div:nth-child(1) > div:nth-child(1).rounded-\\[2rem\\]::after {
-                content: "P(A|B) = P(B|A)·P(A) / P(B)   (Bayes)";
-            }
-            .grid > div:nth-child(2).rounded-\\[2rem\\]::after {
-                content: "f(x) = (1 / σ√2π) · e^(−½((x−μ)/σ)²)";
-            }
-            body::after {
-                content: "📐 Hệ trục Oxy   •   ∇²φ = 0   •   det(A − λI) = 0   •   φ = (1 + √5)/2 ≈ 1.618   •   ∫ u dv = u·v − ∫ v du";
-                position: fixed;
-                bottom: 8px;
-                left: 24px;
-                font-family: 'Lora', serif;
-                font-style: italic;
-                font-weight: 700;
-                font-size: 12px;
-                color: #0369a1;
-                opacity: 0.45;
-                pointer-events: none;
-                z-index: 40;
-            }
-            div.rounded-2xl {
-                border: 1.5px dashed #38bdf8 !important;
-                border-radius: 0.6rem !important;
-            }
-            button.bg-indigo-600, button.from-indigo-600, button.bg-slate-900 {
-                background: linear-gradient(135deg, #0369a1 0%, #0d9488 100%) !important;
-                border-radius: 0.5rem !important;
-                color: #ffffff !important;
-                box-shadow: 3px 3px 0px #0c4a6e !important;
-            }
-        `;
-    }
 }
 
 function getUserFromToken() {
@@ -511,12 +232,13 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
 
     return (
         <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-            <DialogContent aria-describedby={undefined} className="sm:max-w-[540px] bg-white/95 backdrop-blur-xl p-0 overflow-hidden rounded-[2rem] border-white/60 shadow-2xl">
+            <DialogContent aria-describedby={undefined} className="sm:max-w-[580px] bg-white/95 backdrop-blur-xl p-0 overflow-hidden rounded-[2rem] border-white/60 shadow-2xl">
                 <DialogTitle className="sr-only">Hồ sơ cá nhân, Giao diện và Đổi mật khẩu</DialogTitle>
 
                 <div className="flex border-b border-slate-200/70 bg-slate-100/70">
                     <button
                         type="button"
+                        data-ag-tab-active={activeTab === 'info' ? 'true' : 'false'}
                         onClick={() => setActiveTab('info')}
                         className={`flex-1 py-3.5 text-xs sm:text-sm font-bold flex items-center justify-center transition-colors ${activeTab === 'info'
                                 ? 'text-indigo-600 border-b-2 border-indigo-600 bg-white font-black'
@@ -527,6 +249,7 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                     </button>
                     <button
                         type="button"
+                        data-ag-tab-active={activeTab === 'appearance' ? 'true' : 'false'}
                         onClick={() => setActiveTab('appearance')}
                         className={`flex-1 py-3.5 text-xs sm:text-sm font-bold flex items-center justify-center transition-colors ${activeTab === 'appearance'
                                 ? 'text-indigo-600 border-b-2 border-indigo-600 bg-white font-black'
@@ -537,6 +260,7 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                     </button>
                     <button
                         type="button"
+                        data-ag-tab-active={activeTab === 'password' ? 'true' : 'false'}
                         onClick={() => setActiveTab('password')}
                         className={`flex-1 py-3.5 text-xs sm:text-sm font-bold flex items-center justify-center transition-colors ${activeTab === 'password'
                                 ? 'text-indigo-600 border-b-2 border-indigo-600 bg-white font-black'
@@ -562,10 +286,10 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                             </h3>
                             <div className="flex flex-wrap items-center gap-2 mt-1">
                                 <span className="text-xs font-semibold text-slate-400">@{actualUsername}</span>
-                                <span className="bg-indigo-50 text-indigo-600 px-2.5 py-0.5 rounded-md text-xs font-bold uppercase">
+                                <span className="bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-md text-xs font-bold uppercase">
                                     {userData.role || 'User'}
                                 </span>
-                                <span className="bg-purple-50 text-purple-600 px-2 py-0.5 rounded-md text-[11px] font-bold">
+                                <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-md text-[11px] font-bold">
                                     Chủ đề: {THEME_OPTIONS.find(t => t.id === selectedTheme)?.name}
                                 </span>
                             </div>
@@ -649,6 +373,7 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                                             <button
                                                 key={idx}
                                                 type="button"
+                                                data-ag-choice-active={isSelected ? 'true' : 'false'}
                                                 onClick={() => setSelectedAvatar(avt.url)}
                                                 className={`p-2 rounded-2xl border-2 flex flex-col items-center gap-1.5 transition-all ${isSelected
                                                         ? 'border-indigo-600 bg-indigo-50/70 shadow-sm scale-[1.03]'
@@ -676,6 +401,7 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                                             <button
                                                 key={t.id}
                                                 type="button"
+                                                data-ag-choice-active={active ? 'true' : 'false'}
                                                 onClick={() => {
                                                     setSelectedTheme(t.id);
                                                     applyThemeToDocument(t.id);
@@ -685,12 +411,17 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                                                         : 'border-slate-100 bg-slate-50/60 hover:border-slate-300'
                                                     }`}
                                             >
-                                                <div>
-                                                    <div className="flex items-center gap-1.5">
+                                                <div className="min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
                                                         <span className="font-black text-slate-800 text-xs">{t.name}</span>
                                                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${t.previewClass}`}>
                                                             {t.badge}
                                                         </span>
+                                                        {t.isNew && (
+                                                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                                                                Mới
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
                                                         {t.desc}
@@ -725,7 +456,6 @@ export default function ProfileModal({ isOpen, onClose, userData }: ProfileModal
                             autoComplete="off"
                             className="space-y-4 animate-in fade-in"
                         >
-                            {/* 🔥 BẪY CHẶN CHROME/EDGE TỰ ĐIỀN CHỮ "admin" VÀO Ô TÌM KIẾM BÊN DƯỚI TRANG WEB */}
                             <input
                                 type="text"
                                 name="username"

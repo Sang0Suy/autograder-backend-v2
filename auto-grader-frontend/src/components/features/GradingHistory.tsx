@@ -74,6 +74,15 @@ export default function GradingHistory() {
     const [currentPage, setCurrentPage] = useState(1)
     const [isResolving, setIsResolving] = useState(false);
     const [feedbackText, setFeedbackText] = useState("");
+    useEffect(() => {
+    if (!selectedResult) {
+        setFeedbackText("");
+        return;
+    }
+    const firstTeacherNote = selectedResult.gradingDetails?.find(d => d.teacherCorrection)?.teacherCorrection || "";
+    setFeedbackText(firstTeacherNote);
+}, [selectedResult]);
+
     const handleResolveFlag = async (action: 'penalize' | 'ignore') => {
         if (!selectedResult || (!selectedResult.id && !selectedResult.Id)) return;
         const resultId = selectedResult.id || selectedResult.Id;

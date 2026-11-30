@@ -1,5 +1,5 @@
 ﻿import { useState, useRef } from 'react';
-import { Mic, Square, Loader2, Wand2 } from 'lucide-react';
+import { Mic, Square, Loader2 } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'sonner';
 
@@ -15,29 +15,43 @@ export default function VoiceRecorder({ onTranscriptionComplete }: VoiceRecorder
 
     const startRecording = async () => {
         try {
-            // Xin quyền Mic và bật chế độ lọc tiếng ồn (noise suppression)
             const stream = await navigator.mediaDevices.getUserMedia({
                 audio: { noiseSuppression: true, echoCancellation: true }
             });
 
-            const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+            const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+                ? 'audio/webm;codecs=opus'
+                : MediaRecorder.isTypeSupported('audio/webm')
+                    ? 'audio/webm'
+                    : '';
+
+            const mediaRecorder = preferredMime
+                ? new MediaRecorder(stream, { mimeType: preferredMime })
+                : new MediaRecorder(stream);
+
             mediaRecorderRef.current = mediaRecorder;
             audioChunksRef.current = [];
 
             mediaRecorder.ondataavailable = (event) => {
-                if (event.data.size > 0) {
+                if (event.data && event.data.size > 0) {
                     audioChunksRef.current.push(event.data);
                 }
             };
 
             mediaRecorder.onstop = async () => {
-                const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-                await processAudio(audioBlob);
-                // Tắt stream mic
+                const chunkType = preferredMime ? preferredMime.split(';')[0] : (mediaRecorder.mimeType?.split(';')[0] || 'audio/webm');
+                const audioBlob = new Blob(audioChunksRef.current, { type: chunkType });
                 stream.getTracks().forEach(track => track.stop());
+
+                if (audioBlob.size < 1500) {
+                    toast.error("Bản ghi âm quá ngắn hoặc micro chưa thu được tiếng. Vui lòng thử lại!");
+                    return;
+                }
+
+                await processAudio(audioBlob);
             };
 
-            mediaRecorder.start();
+            mediaRecorder.start(250);
             setIsRecording(true);
         } catch (error) {
             toast.error("Vui lòng cấp quyền sử dụng Microphone!");
@@ -55,24 +69,26 @@ export default function VoiceRecorder({ onTranscriptionComplete }: VoiceRecorder
     const processAudio = async (audioBlob: Blob) => {
         setIsProcessing(true);
         const toastId = toast.loading("🤖 AI đang nghe và viết lại nhận xét...");
-
         try {
             const formData = new FormData();
             formData.append('audioFile', audioBlob, 'recording.webm');
 
-            // Gọi API C# vừa viết
-            const response = await axios.post('/api/Tutor/voice-to-text', formData, {
-                headers: { 'Content-Type': 'multipart/form-data' }
-            });
+            // Không tự ép Content-Type để Axios/trình duyệt tự gắn boundary chính xác
+            const response = await axios.post('/api/Tutor/voice-to-text', formData);
 
             if (response.data && response.data.text) {
                 toast.success("Đã hoàn thiện văn bản!", { id: toastId });
-                // Đẩy text ra ngoài component cha
                 onTranscriptionComplete(response.data.text);
+            } else {
+                toast.error("Không nhận được văn bản từ AI.", { id: toastId });
             }
         } catch (error) {
             console.error(error);
-            toast.error("Lỗi khi xử lý giọng nói. Vui lòng thử lại.", { id: toastId });
+            let msg = "Lỗi khi xử lý giọng nói. Vui lòng thử lại.";
+            if (axios.isAxiosError(error)) {
+                msg = error.response?.data?.message || (typeof error.response?.data === 'string' ? error.response.data : msg);
+            }
+            toast.error(msg, { id: toastId });
         } finally {
             setIsProcessing(false);
         }
@@ -80,25 +96,38 @@ export default function VoiceRecorder({ onTranscriptionComplete }: VoiceRecorder
 
     if (isProcessing) {
         return (
-            <button disabled className="flex items-center gap-2 bg-indigo-50 text-indigo-600 px-4 py-2 rounded-full font-bold text-sm border border-indigo-200">
-                <Loader2 className="w-4 h-4 animate-spin" /> Đang bóc băng AI...
+            <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-100 text-indigo-700 font-bold text-xs cursor-not-allowed"
+            >
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Đang bóc băng AI...
             </button>
         );
     }
 
-    return isRecording ? (
+    if (isRecording) {
+        return (
+            <button
+                type="button"
+                onClick={stopRecording}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-red-500 hover:bg-red-600 text-white font-bold text-xs shadow-md animate-pulse transition-all"
+            >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                Dừng &amp; Xử lý
+            </button>
+        );
+    }
+
+    return (
         <button
-            onClick={stopRecording}
-            className="flex items-center gap-2 bg-red-100 hover:bg-red-200 text-red-700 px-4 py-2 rounded-full font-bold text-sm border border-red-300 animate-pulse transition-all shadow-sm"
-        >
-            <Square className="w-4 h-4 fill-current" /> Dừng & Xử lý
-        </button>
-    ) : (
-        <button
+            type="button"
             onClick={startRecording}
-            className="flex items-center gap-2 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 px-4 py-2 rounded-full font-bold text-sm border border-slate-200 shadow-sm transition-all"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition-all"
         >
-            <Mic className="w-4 h-4" /> <Wand2 className="w-3 h-3 -ml-1 text-purple-500" /> Đọc nhận xét
+            <Mic className="w-4 h-4" />
+            Đọc nhận xét
         </button>
     );
 }

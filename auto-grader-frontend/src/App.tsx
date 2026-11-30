@@ -1,4 +1,5 @@
-﻿import { useState } from 'react'
+﻿import { useState, useEffect } from 'react'
+import { applySavedTheme } from './lib/themes'
 import { Button } from "@/components/ui/button"
 import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Database } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
@@ -69,6 +70,12 @@ function MainApp() {
 
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+
+    useEffect(() => {
+        if (isAuthenticated) {
+            applySavedTheme();
+        }
+    }, [isAuthenticated]);
 
     const switchTab = (tab: TabType) => {
         setActiveTab(tab);
