@@ -10,6 +10,9 @@ import axios from "axios"
 import { toast } from 'sonner'
 import confetti from 'canvas-confetti'
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
+import { SIGNALR_HUB_URL } from '@/lib/apiConfig';
+import SubmissionControlBanner from './SubmissionControlBanner';
+
 
 // ============================================================================
 // 1. KHAI BÁO KIỂU DỮ LIỆU (INTERFACES)
@@ -554,7 +557,6 @@ export default function UploadStation() {
     const [gradingMode, setGradingMode] = useState<'omr' | 'ai'>('omr')
     const [isDragging, setIsDragging] = useState(false)
 
-    // Upload & Grading States
     const [isGrading, setIsGrading] = useState(false)
     const [isAIGrading, setIsAIGrading] = useState(false)
     const [uploadProgress, setUploadProgress] = useState(0)
@@ -564,6 +566,8 @@ export default function UploadStation() {
     const [serverLoadCount, setServerLoadCount] = useState<number>(0)
 
     const abortControllerRef = useRef<AbortController | null>(null)
+    const totalToGradeRef = useRef<number>(0)
+    const finalizedIdsRef = useRef<Set<string>>(new Set())
 
     const userRole = localStorage.getItem('role') || ''
     const isStudent = userRole === 'Student'
@@ -573,8 +577,21 @@ export default function UploadStation() {
         try { return JSON.parse(atob(token.split('.')[1]))?.ReferenceId || '' } catch { return '' }
     })()
     const [selectedStudentCode, setSelectedStudentCode] = useState<string>(isStudent ? myStudentCode : "AUTO")
+    const [isLockedForStudent, setIsLockedForStudent] = useState(isStudent);
 
-    // Fetch data & Bật SignalR
+    const markCompletedOnce = (id: string) => {
+        if (finalizedIdsRef.current.has(id)) return;
+        finalizedIdsRef.current.add(id);
+        setCompletedGrading(prev => {
+            const next = prev + 1;
+            if (totalToGradeRef.current > 0 && next >= totalToGradeRef.current) {
+                setIsAIGrading(false);
+            }
+            return next;
+        });
+    };
+
+    // Fetch data & Bật SignalR (chỉ kết nối 1 lần lúc mount, không phụ thuộc totalToGrade)
     useEffect(() => {
         let isMounted = true;
 
@@ -598,9 +615,8 @@ export default function UploadStation() {
         }
         fetchInitialData();
 
-        // CẤU HÌNH BỘ ĐÀM SIGNALR
         const connection = new HubConnectionBuilder()
-            .withUrl(`${import.meta.env.VITE_API_URL || 'https://autograder-backend-v2.onrender.com'}/gradingHub`, {
+            .withUrl(SIGNALR_HUB_URL, {
                 accessTokenFactory: () => localStorage.getItem('token') || ""
             })
             .withAutomaticReconnect()
@@ -617,15 +633,22 @@ export default function UploadStation() {
                     try {
                         const response = await axios.get(`/api/Grading/result/${resultId}`);
                         const finalResult = response.data;
-                        const isError = finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Lỗi');
+                        const isError = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Lỗi'));
+                        const isCanceled = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Đã hủy'));
+                        const stillPending = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Đang chờ'));
+                        if (stillPending) return;
 
                         setResults(prev => prev.map(item => {
-                            if (item.id === resultId || item.id?.includes('temp-')) {
+                            if (item.id === resultId) {
                                 return {
                                     ...item,
                                     id: finalResult.id,
-                                    totalScore: finalResult.totalScore,
-                                    overallFeedback: isError ? "🛑 Hệ thống AI xử lý thất bại!" : (finalResult.overallFeedback || `Đã chấm xong! Điểm: ${finalResult.totalScore}`),
+                                    totalScore: finalResult.totalScore || 0,
+                                    overallFeedback: isError
+                                        ? "🛑 Hệ thống AI xử lý thất bại!"
+                                        : isCanceled
+                                            ? "⏹️ Đã hủy chấm bài."
+                                            : (finalResult.overallFeedback || `Đã chấm xong! Điểm: ${finalResult.totalScore}`),
                                     details: finalResult.gradingDetails?.map((d: GradeDetail) => ({
                                         questionNumber: d.questionNumber,
                                         awardedScore: d.awardedScore,
@@ -635,21 +658,15 @@ export default function UploadStation() {
                                         teacherCorrection: d.teacherCorrection,
                                         isTeacherModified: d.isTeacherModified
                                     })) || [],
-                                    status: isError ? 'error' : 'success'
+                                    status: isError ? 'error' : isCanceled ? 'canceled' : 'success'
                                 };
                             }
                             return item;
                         }));
 
-                        setCompletedGrading(prev => {
-                            const next = prev + 1;
-                            if (totalToGrade > 0 && next >= totalToGrade) {
-                                setIsAIGrading(false);
-                            }
-                            return next;
-                        });
+                        markCompletedOnce(resultId);
 
-                        if (isMounted && !isError && finalResult.totalScore >= 9) {
+                        if (isMounted && !isError && !isCanceled && finalResult.totalScore >= 9) {
                             confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } });
                         }
                     } catch (error) {
@@ -663,55 +680,56 @@ export default function UploadStation() {
             isMounted = false;
             connection.stop();
         }
-    }, [totalToGrade])
+    }, [])
 
-    // TRẠM RADAR HỎI THĂM ĐỊNH KỲ (DỰ PHÒNG SIGNALR RỚT MẠNG)
+    // Radar dự phòng polling mỗi 5 giây cho các bài còn đang chờ trong queue
     useEffect(() => {
         const pendingItems = results.filter(r => r.overallFeedback?.includes("hàng đợi"));
         if (pendingItems.length === 0) return;
 
         const intervalId = setInterval(() => {
             pendingItems.forEach(async (item) => {
-                if (!item.id) return;
+                if (!item.id || item.id.startsWith('temp-')) return;
                 try {
                     const response = await axios.get(`/api/Grading/result/${item.id}`);
                     const finalResult = response.data;
-                    const isFinished = finalResult.overallFeedback || (finalResult.paperImageUrl && !finalResult.paperImageUrl.includes('(Đang chờ'));
-                    const isError = finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Lỗi');
+                    const stillPending = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Đang chờ'));
+                    const isError = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Lỗi'));
+                    const isCanceled = !!(finalResult.paperImageUrl && finalResult.paperImageUrl.includes('(Đã hủy'));
+                    const isFinished = !stillPending && (finalResult.isGraded || (finalResult.gradingDetails && finalResult.gradingDetails.length > 0));
 
-                    if (isFinished || isError) {
+                    if (isFinished || isError || isCanceled) {
                         setResults(prev => prev.map(r => {
                             if (r.id === item.id) {
                                 return {
                                     ...r,
                                     totalScore: finalResult.totalScore || 0,
-                                    overallFeedback: isError ? "🛑 Lỗi: Hệ thống AI xử lý thất bại!" : (finalResult.overallFeedback || `Đã chấm xong!`),
+                                    overallFeedback: isError
+                                        ? "🛑 Lỗi: Hệ thống AI xử lý thất bại!"
+                                        : isCanceled
+                                            ? "⏹️ Đã hủy chấm bài."
+                                            : (finalResult.overallFeedback || `Đã chấm xong! Điểm: ${finalResult.totalScore}`),
                                     details: finalResult.gradingDetails?.map((d: GradeDetail) => ({
                                         questionNumber: d.questionNumber,
                                         awardedScore: d.awardedScore,
                                         recognizedText: d.recognizedText,
                                         aiFeedback: d.aiFeedback,
                                     })) || [],
-                                    status: isError ? 'error' : 'success'
+                                    status: isError ? 'error' : isCanceled ? 'canceled' : 'success'
                                 };
                             }
                             return r;
                         }));
 
-                        setCompletedGrading(prev => {
-                            const next = prev + 1;
-                            if (totalToGrade > 0 && next >= totalToGrade) setIsAIGrading(false);
-                            return next;
-                        });
+                        markCompletedOnce(item.id);
                     }
                 } catch { /* Ignore */ }
             });
         }, 5000);
 
         return () => clearInterval(intervalId);
-    }, [results, totalToGrade]);
+    }, [results]);
 
-    // Logic Functions
     const handleFileSelect = (selectedFiles: FileList | null) => {
         if (!selectedFiles?.length) return;
         setFiles(prev => [...prev, ...Array.from(selectedFiles)]);
@@ -727,8 +745,10 @@ export default function UploadStation() {
         setIsGrading(true);
         setUploadProgress(0);
         setResults([]);
+        finalizedIdsRef.current.clear();
 
-        let successfulUploads = 0;
+        let queuedAiUploads = 0;
+        let immediateGradedCount = 0;
 
         for (let i = 0; i < files.length; i++) {
             const currentFile = files[i];
@@ -743,8 +763,9 @@ export default function UploadStation() {
             try {
                 let apiEndpoint = '/api/Grading/omr-grade';
                 const fileName = currentFile.name.toLowerCase();
+                const isAiRoute = gradingMode === 'ai' || fileName.endsWith('.docx') || fileName.endsWith('.doc') || fileName.endsWith('.txt');
 
-                if (gradingMode === 'ai' || fileName.endsWith('.docx') || fileName.endsWith('.doc') || fileName.endsWith('.txt')) {
+                if (isAiRoute) {
                     apiEndpoint = '/api/Grading/ai-grade';
                 }
 
@@ -758,23 +779,30 @@ export default function UploadStation() {
                 });
 
                 const data = response.data;
+                const isQueued = isAiRoute && (!data.details || data.details.length === 0);
 
                 setResults(prev => [...prev, {
                     ...data,
                     id: data.id || data.Id || data.resultId || `temp-${i}`,
                     fileName: currentFile.name,
-                    overallFeedback: "Đã ném vào hàng đợi AI...",
+                    overallFeedback: isQueued
+                        ? "Đã đưa vào hàng đợi chờ AI phân tích..."
+                        : (data.overallFeedback || `Đã chấm xong! Điểm: ${data.totalScore}`),
                     status: 'success'
                 }]);
 
-                successfulUploads++;
+                if (isQueued) {
+                    queuedAiUploads++;
+                } else {
+                    immediateGradedCount++;
+                }
 
             } catch (err: unknown) {
                 const isCanceled = axios.isCancel(err);
                 let errorMessage = 'Lỗi xử lý';
 
                 if (axios.isAxiosError(err)) {
-                    errorMessage = err.response?.data?.error || err.message;
+                    errorMessage = err.response?.data?.error || (typeof err.response?.data === 'string' ? err.response.data : err.message);
                 } else if (err instanceof Error) {
                     errorMessage = err.message;
                 }
@@ -792,24 +820,32 @@ export default function UploadStation() {
         setIsGrading(false);
         setFiles([]);
 
-        if (successfulUploads > 0) {
-            setIsAIGrading(true);
-            setTotalToGrade(successfulUploads);
+        if (queuedAiUploads > 0) {
+            totalToGradeRef.current = queuedAiUploads;
+            setTotalToGrade(queuedAiUploads);
             setCompletedGrading(0);
-            toast.success(`Đã đẩy ${successfulUploads} bài vào hàng đợi AI!`);
+            setIsAIGrading(true);
+            toast.success(`Đã đẩy ${queuedAiUploads} bài vào hàng đợi AI!`);
+        } else if (immediateGradedCount > 0) {
+            totalToGradeRef.current = 0;
+            setTotalToGrade(0);
+            setCompletedGrading(0);
+            setIsAIGrading(false);
+            toast.success(`Đã chấm xong ngay ${immediateGradedCount} bài!`);
+        }
 
-            if (!isStudent) {
-                setSelectedStudentCode("AUTO");
-            }
+        if (!isStudent && (queuedAiUploads > 0 || immediateGradedCount > 0)) {
+            setSelectedStudentCode("AUTO");
         }
     }
 
     const currentRubric = rubrics.find(r => r.id === selectedTestId);
-    const aiProgressPercent = totalToGrade > 0 ? Math.round((completedGrading / totalToGrade) * 100) : 0;
+    const aiProgressPercent = totalToGrade > 0 ? Math.min(100, Math.round((completedGrading / totalToGrade) * 100)) : 0;
 
     const step1Done = !!selectedTestId;
     const step2Done = files.length > 0 || results.length > 0;
     const step3Done = results.length > 0 && !isAIGrading;
+
 
     return (
         <div className="w-full max-w-[1400px] mx-auto space-y-6 animate-in fade-in duration-500 relative min-h-[80vh]">
@@ -856,8 +892,22 @@ export default function UploadStation() {
                     </div>
                 </div>
             </div>
-
+            <SubmissionControlBanner
+                isStudent={isStudent}
+                rubrics={rubrics}
+                onStudentStatusChange={(locked, info) => {
+                    setIsLockedForStudent(locked);
+                    if (!locked && info?.allowedRubricId) {
+                        setSelectedTestId(info.allowedRubricId);
+                    }
+                    if (!locked && info?.gradingMode) {
+                        setGradingMode(info.gradingMode);
+                    }
+                }}
+            />
+            
             {/* LƯỚI BỐ CỤC CHÍNH: 4 CỘT TRÁI - 8 CỘT PHẢI */}
+            {!isLockedForStudent && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* CỘT TRÁI (4/12): CẤU HÌNH + TẢI LÊN */}
                 <div className="lg:col-span-5 xl:col-span-4 space-y-6">
@@ -1033,6 +1083,7 @@ export default function UploadStation() {
                     )}
                 </div>
             </div>
+            )}
         </div>
     );
 }

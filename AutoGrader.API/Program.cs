@@ -96,15 +96,16 @@ builder.Services.AddHttpClient("OcrClient", client =>
 })
 .AddPolicyHandler(GetRetryPolicy());
 var kernelGeminiKey = builder.Configuration["AIKeys:Gemini"]
-      ?? builder.Configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>()?.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k))
-      ?? builder.Configuration["GeminiAI:ApiKey"]
-      ?? string.Empty;
+     ?? builder.Configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>()?.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k))
+     ?? builder.Configuration["GeminiAI:ApiKey"]
+     ?? string.Empty;
 
 builder.Services.AddKernel()
     .AddGoogleAIGeminiChatCompletion(
         modelId: "gemini-1.5-flash",
         apiKey: kernelGeminiKey
     );
+
 
 // Add services to the container.
 builder.Services.AddHttpClient(); // Để lại cái này cho các tác vụ download/upload lặt vặt
