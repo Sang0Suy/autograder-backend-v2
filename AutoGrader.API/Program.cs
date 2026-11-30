@@ -96,15 +96,16 @@ builder.Services.AddHttpClient("OcrClient", client =>
 })
 .AddPolicyHandler(GetRetryPolicy());
 var kernelGeminiKey = builder.Configuration["AIKeys:Gemini"]
-    ?? builder.Configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>()?.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k))
-    ?? builder.Configuration["GeminiAI:ApiKey"]
-    ?? string.Empty;
+      ?? builder.Configuration.GetSection("GeminiAI:ApiKeys").Get<List<string>>()?.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k))
+      ?? builder.Configuration["GeminiAI:ApiKey"]
+      ?? string.Empty;
 
 builder.Services.AddKernel()
     .AddGoogleAIGeminiChatCompletion(
         modelId: "gemini-1.5-flash",
         apiKey: kernelGeminiKey
     );
+
 // Add services to the container.
 builder.Services.AddHttpClient(); // Để lại cái này cho các tác vụ download/upload lặt vặt
 builder.Services.AddControllers();
@@ -151,7 +152,7 @@ builder.Services.AddSingleton<AutoGrader.Application.Interfaces.IGradingNotifica
 builder.Services.AddSingleton<ITaskCancellationManager, TaskCancellationManager>();
 builder.Services.AddScoped<IRepository<CorrectionRule>, MongoRepository<CorrectionRule>>();
 builder.Services.AddScoped<IFileExtractionService, FileExtractionService>();
-builder.Services.AddScoped<IChatbotService, ChatbotService>(); 
+builder.Services.AddScoped<IChatbotService, ChatbotService>();
 builder.Services.AddTransient<BatchGradingJob>();
 builder.Services.AddScoped<PlagiarismDetectionService>();
 // 🔥 1. Sửa lại đăng ký gửi thông báo qua Interface (Dependency Inversion chuẩn)

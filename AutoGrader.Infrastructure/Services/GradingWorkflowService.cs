@@ -2,7 +2,6 @@
 using AutoGrader.Application.Interfaces;
 using AutoGrader.Domain.Entities;
 using DocumentFormat.OpenXml.Packaging;
-using DocumentFormat.OpenXml.Wordprocessing;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -48,20 +47,6 @@ namespace AutoGrader.Infrastructure.Services
             _notificationService = notificationService;
         }
 
-        // =================================================================
-        // HÀM HELPER 1: Băm Hash từ Chuỗi (Dành cho Word/TXT)
-        // =================================================================
-        private string GenerateHash(string input)
-        {
-            using var sha256 = SHA256.Create();
-            var bytes = Encoding.UTF8.GetBytes(input);
-            var hash = sha256.ComputeHash(bytes);
-            return Convert.ToBase64String(hash);
-        }
-
-        // =================================================================
-        // HÀM HELPER 2: Băm Hash từ File Stream (Siêu tốc, dành cho Ảnh)
-        // =================================================================
         private string GenerateHashFromStream(Stream stream)
         {
             using var sha256 = SHA256.Create();
@@ -69,9 +54,6 @@ namespace AutoGrader.Infrastructure.Services
             return Convert.ToBase64String(hash);
         }
 
-        // =================================================================
-        // 1. LUỒNG CŨ: CHẤM BÀI ẢNH (AUTO-GRADE)
-        // =================================================================
         public async Task<AIGradingResult> ProcessSubmissionAsync(StudentSubmissionDto request)
         {
             var rubric = await _rubricRepo.GetByIdAsync(request.TestId);
@@ -86,37 +68,36 @@ namespace AutoGrader.Infrastructure.Services
             if (string.IsNullOrWhiteSpace(studentAnswerText)) throw new Exception("Máy quét không nhận diện được chữ từ ảnh.");
 
             string rubricJson = JsonSerializer.Serialize(rubric);
-            // Truyền chuỗi rỗng hoặc thuộc tính tương ứng từ biến request của bạn
-            // Sửa dòng 90 thành:
-            var finalResult = await _aiGradingService.GradeAnswerAsync(studentAnswerText, rubricJson, "", request.TestId ?? ""); var imageUrl = await _imageUploadService.UploadImageAsync(request.ImageFile);
+            var finalResult = await _aiGradingService.GradeAnswerAsync(studentAnswerText, rubricJson, "", request.TestId ?? "");
+            var imageUrl = await _imageUploadService.UploadImageAsync(request.ImageFile);
 
             var studentResult = new StudentResult
             {
                 TestId = request.TestId,
-                CreatedBy = rubric.CreatedBy, // 🔥 ĐÃ SỬA
+                CreatedBy = rubric.CreatedBy,
                 StudentCode = request.StudentCode,
                 StudentName = exactStudentName,
                 PaperImageUrl = imageUrl,
                 TotalScore = finalResult.TotalScore,
+                IsGraded = true,
                 GradedAt = DateTime.UtcNow,
                 GradingDetails = finalResult.Details.Select(d => new GradingDetail
                 {
                     QuestionNumber = d.QuestionNumber,
+                    RecognizedText = d.RecognizedText,
                     AwardedScore = d.AwardedScore,
                     AIFeedback = d.AIFeedback,
+                    FinalScore = d.AwardedScore,
                     TeacherCorrection = ""
                 }).ToList()
             };
 
             await _studentResultRepo.CreateAsync(studentResult);
-            // 🔥 ĐÃ SỬA
             await _notificationService.NotifyGradingCompletedAsync(studentResult.Id, rubric.CreatedBy);
+            finalResult.Id = studentResult.Id;
             return finalResult;
         }
 
-        // =================================================================
-        // 2. LUỒNG CŨ: CHẤM OMR TỐC ĐỘ CAO BẰNG OPENCV
-        // =================================================================
         public async Task<AIGradingResult> ProcessOmrSubmissionAsync(StudentSubmissionDto request)
         {
             var rubric = await _rubricRepo.GetByIdAsync(request.TestId);
@@ -167,11 +148,12 @@ namespace AutoGrader.Infrastructure.Services
             var studentResult = new StudentResult
             {
                 TestId = request.TestId,
-                CreatedBy = rubric.CreatedBy, // 🔥 ĐÃ SỬA
+                CreatedBy = rubric.CreatedBy,
                 StudentCode = request.StudentCode,
                 StudentName = exactStudentName,
                 PaperImageUrl = imageUrl,
                 TotalScore = finalResult.TotalScore,
+                IsGraded = true,
                 GradedAt = DateTime.UtcNow,
                 GradingDetails = gradingDetails.Select(d => new GradingDetail
                 {
@@ -186,14 +168,11 @@ namespace AutoGrader.Infrastructure.Services
             };
 
             await _studentResultRepo.CreateAsync(studentResult);
-            // 🔥 ĐÃ SỬA
             await _notificationService.NotifyGradingCompletedAsync(studentResult.Id, rubric.CreatedBy);
+            finalResult.Id = studentResult.Id;
             return finalResult;
         }
 
-        // =================================================================
-        // 🔥 3. LUỒNG MỚI (ĐÃ PHẪU THUẬT): CHỐNG LỖI 504 GATEWAY TIMEOUT
-        // =================================================================
         public async Task<AIGradingResult> ProcessAiSubmissionAsync(StudentSubmissionDto request)
         {
             var rubric = await _rubricRepo.GetByIdAsync(request.TestId);
@@ -204,14 +183,12 @@ namespace AutoGrader.Infrastructure.Services
             string exactStudentName = student != null ? student.FullName : "Khách vãng lai";
             string extension = Path.GetExtension(request.ImageFile.FileName).ToLower();
 
-            // 🔥 BƯỚC 1: BĂM HASH TỪ FILE STREAM ĐỂ LÀM CACHE (CỰC NHANH)
             string contentHash;
             using (var stream = request.ImageFile.OpenReadStream())
             {
                 contentHash = GenerateHashFromStream(stream) + "_" + request.TestId;
             }
 
-            // BƯỚC 2: TÌM BÀI TRONG CACHE (Bỏ qua bài đang chờ/đang lỗi)
             var (cachedData, _) = await _studentResultRepo.GetPagedAsync(1, 1,
                  r => r.ContentHash == contentHash
                       && !string.IsNullOrEmpty(r.PaperImageUrl)
@@ -225,37 +202,33 @@ namespace AutoGrader.Infrastructure.Services
             string extractedText = "";
             string fileUrl = "";
 
-            // 🔥 BƯỚC 3: THỬ TẢI FILE LÊN CLOUD (CÓ BẢO HIỂM)
             try
             {
                 fileUrl = await _imageUploadService.UploadImageAsync(request.ImageFile);
             }
             catch
             {
-                // Bỏ qua lỗi nếu Cloudinary từ chối định dạng Word/TXT
+                // Ignore Cloudinary rejection for Word/TXT files
             }
 
-            // NẾU CLOUD TỪ CHỐI -> GÁN TÊN CHUẨN ĐỂ FRONTEND KHÔNG BỊ TRỐNG NÚT BẤM
             if (string.IsNullOrWhiteSpace(fileUrl))
             {
                 fileUrl = $"📄 File Tài Liệu ({extension.Replace(".", "").ToUpper()})";
             }
 
-            // Bóc tách chữ
             if (extension == ".doc" || extension == ".docx")
             {
                 extractedText = ExtractTextFromWord(request.ImageFile);
             }
             else if (extension == ".txt")
             {
-                using var reader = new StreamReader(request.ImageFile.OpenReadStream());
+                using var textStream = request.ImageFile.OpenReadStream();
+                using var reader = new StreamReader(textStream);
                 extractedText = await reader.ReadToEndAsync();
             }
 
-            // 🚀 NẾU CÓ CACHE: TRẢ VỀ LUÔN
             if (cachedResult != null)
             {
-                // 🔥 FIX BẪY CACHE: Lấy lại tên gốc trong Cache thay vì gán đè Khách vãng lai
                 string finalCode = request.StudentCode;
                 string finalName = exactStudentName;
 
@@ -268,18 +241,18 @@ namespace AutoGrader.Infrastructure.Services
                 var instantResult = new StudentResult
                 {
                     TestId = request.TestId,
-                    CreatedBy = rubric.CreatedBy, // 🔥 ĐÃ SỬA
+                    CreatedBy = rubric.CreatedBy,
                     StudentCode = finalCode,
                     StudentName = finalName,
                     PaperImageUrl = fileUrl,
                     TotalScore = cachedResult.TotalScore,
+                    IsGraded = true,
                     GradedAt = DateTime.UtcNow,
                     GradingDetails = cachedResult.GradingDetails,
                     ContentHash = contentHash
                 };
 
                 await _studentResultRepo.CreateAsync(instantResult);
-                // 🔥 ĐÃ SỬA
                 await _notificationService.NotifyGradingCompletedAsync(instantResult.Id, rubric.CreatedBy);
 
                 return new AIGradingResult
@@ -297,26 +270,22 @@ namespace AutoGrader.Infrastructure.Services
                 };
             }
 
-            // 🐢 NẾU LÀ BÀI MỚI: TẠO CHỖ TRỐNG TRONG DATABASE
             var studentResult = new StudentResult
             {
                 TestId = request.TestId,
-                CreatedBy = rubric.CreatedBy, // 🔥 ĐÃ SỬA
+                CreatedBy = rubric.CreatedBy,
                 StudentCode = request.StudentCode,
-                // Ưu tiên tên tìm thấy trong DB, nếu không có mới dùng tên AI tìm được (nếu có), cuối cùng mới là Khách
                 StudentName = (exactStudentName != "Khách vãng lai") ? exactStudentName : "Khách vãng lai",
                 PaperImageUrl = fileUrl + " (Đang chờ AI chấm...)",
                 TotalScore = 0,
+                IsGraded = false,
                 GradedAt = DateTime.UtcNow,
                 GradingDetails = new List<GradingDetail>(),
                 ContentHash = contentHash
             };
 
             await _studentResultRepo.CreateAsync(studentResult);
-            // 🔥 ĐÃ SỬA
-            await _notificationService.NotifyGradingCompletedAsync(studentResult.Id, rubric.CreatedBy);
 
-            // 🔥 BƯỚC 4: NÉM VÀO QUEUE CHO WORKER LÀM VIỆC NẶNG
             string rubricJson = JsonSerializer.Serialize(rubric);
 
             await _taskQueue.QueueBackgroundWorkItemAsync(new GradingTaskPayload
@@ -325,8 +294,8 @@ namespace AutoGrader.Infrastructure.Services
                 ExtractedText = extractedText,
                 ImageUrl = fileUrl,
                 RubricJson = rubricJson,
-                StudentCode = studentResult.StudentCode, // Truyền Mã xuống Worker
-                StudentName = studentResult.StudentName  // Truyền Tên xuống Worker
+                StudentCode = studentResult.StudentCode,
+                StudentName = studentResult.StudentName
             });
 
             await _notificationService.NotifyQueueUpdateAsync(_taskQueue.GetPendingCount());
@@ -340,13 +309,27 @@ namespace AutoGrader.Infrastructure.Services
             };
         }
 
-        // =================================================================
-        // 4. LUỒNG CŨ: THI ONLINE TRỰC TIẾP TRÊN WEB
-        // =================================================================
         public async Task<AIGradingResult> ProcessOnlineSubmissionAsync(OnlineSubmissionDto request)
         {
             var rubric = await _rubricRepo.GetByIdAsync(request.TestId);
-            if (rubric == null) throw new Exception("Không tìm thấy bộ đề thi trong hệ thống.");
+            if (rubric == null) throw new InvalidOperationException("Không tìm thấy bộ đề thi trong hệ thống.");
+
+            var now = DateTime.UtcNow;
+            if (rubric.StartDate.HasValue && now < rubric.StartDate.Value)
+                throw new InvalidOperationException("Bài thi chưa đến thời gian mở.");
+            if (rubric.EndDate.HasValue && now > rubric.EndDate.Value)
+                throw new InvalidOperationException("Bài thi đã hết hạn nộp.");
+
+            if (rubric.MaxAttempts.HasValue && rubric.MaxAttempts.Value > 0 && !string.IsNullOrWhiteSpace(request.StudentCode))
+            {
+                var existingAttempts = await _studentResultRepo.FindAsync(r =>
+                    r.TestId == request.TestId &&
+                    r.StudentCode != null &&
+                    r.StudentCode.ToLower() == request.StudentCode.Trim().ToLower());
+
+                if (existingAttempts.Count() >= rubric.MaxAttempts.Value)
+                    throw new InvalidOperationException($"Bạn đã vượt quá số lượt làm bài tối đa ({rubric.MaxAttempts.Value} lần).");
+            }
 
             var allStudents = await _studentRepo.GetAllAsync();
             var student = allStudents.FirstOrDefault(s => s.StudentCode.Trim().ToLower() == request.StudentCode.Trim().ToLower());
@@ -354,46 +337,124 @@ namespace AutoGrader.Infrastructure.Services
 
             double totalScore = 0;
             var gradingDetails = new List<GradingDetailDto>();
+            var essayQuestions = new List<QuestionItem>();
+            var essayAnswerLines = new List<string>();
+            bool needsManualReview = false;
 
             if (request.Answers != null)
             {
-                foreach (var question in rubric.Questions)
+                foreach (var question in rubric.Questions.OrderBy(q => q.Order))
                 {
-                    // ĐÃ FIX LỖI ÉP KIỂU
                     string studentAns = request.Answers.ContainsKey(question.Order)
-                              ? request.Answers[question.Order] : "";
+                        ? (request.Answers[question.Order] ?? "")
+                        : "";
 
-                    bool isCorrect = string.Equals(studentAns.Trim(), question.CorrectAnswer.Trim(), StringComparison.OrdinalIgnoreCase);
-                    double scoreForQuestion = isCorrect ? question.MaxScore : 0;
-                    totalScore += scoreForQuestion;
-
-                    gradingDetails.Add(new GradingDetailDto
+                    if (string.Equals(question.QuestionType, "Essay", StringComparison.OrdinalIgnoreCase))
                     {
-                        QuestionNumber = question.Order,
-                        RecognizedText = studentAns,
-                        AwardedScore = scoreForQuestion,
-                        AIFeedback = isCorrect
-                            ? $"Chính xác. Đáp án chuẩn: {question.CorrectAnswer}."
-                            : $"Sai. Đáp án chuẩn là: {question.CorrectAnswer}."
-                    });
+                        if (string.IsNullOrWhiteSpace(studentAns))
+                        {
+                            gradingDetails.Add(new GradingDetailDto
+                            {
+                                QuestionNumber = question.Order,
+                                RecognizedText = "",
+                                AwardedScore = 0,
+                                AIFeedback = "Học sinh không trả lời câu tự luận này."
+                            });
+                        }
+                        else
+                        {
+                            essayQuestions.Add(question);
+                            essayAnswerLines.Add($"Câu {question.Order}: {studentAns}");
+                        }
+                    }
+                    else
+                    {
+                        bool isCorrect = string.Equals(studentAns.Trim(), question.CorrectAnswer.Trim(), StringComparison.OrdinalIgnoreCase);
+                        double scoreForQuestion = isCorrect ? question.MaxScore : 0;
+                        totalScore += scoreForQuestion;
+
+                        gradingDetails.Add(new GradingDetailDto
+                        {
+                            QuestionNumber = question.Order,
+                            RecognizedText = studentAns,
+                            AwardedScore = scoreForQuestion,
+                            AIFeedback = isCorrect
+                                ? $"Chính xác. Đáp án chuẩn: {question.CorrectAnswer}."
+                                : $"Sai. Đáp án chuẩn là: {question.CorrectAnswer}."
+                        });
+                    }
                 }
             }
 
+            if (essayQuestions.Any())
+            {
+                try
+                {
+                    var essayRubric = new Rubric
+                    {
+                        Id = rubric.Id,
+                        Title = rubric.Title,
+                        ExamType = rubric.ExamType,
+                        Questions = essayQuestions
+                    };
+                    var aiEssayResult = await _aiGradingService.GradeAnswerAsync(
+                        string.Join("\n", essayAnswerLines),
+                        JsonSerializer.Serialize(essayRubric),
+                        "",
+                        rubric.Id);
+
+                    foreach (var q in essayQuestions)
+                    {
+                        var matched = aiEssayResult.Details?.FirstOrDefault(d => d.QuestionNumber == q.Order);
+                        double awarded = Math.Min(q.MaxScore, Math.Max(0, matched?.AwardedScore ?? 0));
+                        totalScore += awarded;
+
+                        gradingDetails.Add(new GradingDetailDto
+                        {
+                            QuestionNumber = q.Order,
+                            RecognizedText = request.Answers![q.Order],
+                            AwardedScore = awarded,
+                            AIFeedback = matched?.AIFeedback ?? "AI đã chấm câu tự luận."
+                        });
+                    }
+                }
+                catch
+                {
+                    needsManualReview = true;
+                    foreach (var q in essayQuestions)
+                    {
+                        gradingDetails.Add(new GradingDetailDto
+                        {
+                            QuestionNumber = q.Order,
+                            RecognizedText = request.Answers![q.Order],
+                            AwardedScore = 0,
+                            AIFeedback = "Chờ giáo viên chấm thủ công (AI tạm bận)."
+                        });
+                    }
+                }
+            }
+
+            gradingDetails = gradingDetails.OrderBy(d => d.QuestionNumber).ToList();
+
             var finalResult = new AIGradingResult
             {
-                TotalScore = totalScore,
-                OverallFeedback = $"Đã chấm xong bài thi trực tuyến. Đạt {totalScore} điểm.",
+                TotalScore = Math.Round(totalScore, 2),
+                OverallFeedback = needsManualReview
+                    ? $"Đã ghi nhận bài thi trực tuyến ({Math.Round(totalScore, 2)} điểm trắc nghiệm, phần tự luận chờ giáo viên duyệt)."
+                    : $"Đã chấm xong bài thi trực tuyến. Đạt {Math.Round(totalScore, 2)} điểm.",
                 Details = gradingDetails
             };
 
             var studentResult = new StudentResult
             {
                 TestId = request.TestId,
-                CreatedBy = rubric.CreatedBy, // 🔥 ĐÃ SỬA
+                CreatedBy = rubric.CreatedBy,
                 StudentCode = request.StudentCode,
                 StudentName = exactStudentName,
                 PaperImageUrl = "💻 Thi Trực Tuyến (Online Exam)",
                 TotalScore = finalResult.TotalScore,
+                IsGraded = !needsManualReview,
+                NeedsManualReview = needsManualReview,
                 GradedAt = DateTime.UtcNow,
                 GradingDetails = gradingDetails.Select(d => new GradingDetail
                 {
@@ -408,15 +469,12 @@ namespace AutoGrader.Infrastructure.Services
             };
 
             await _studentResultRepo.CreateAsync(studentResult);
-            // 🔥 ĐÃ SỬA
             await _notificationService.NotifyGradingCompletedAsync(studentResult.Id, rubric.CreatedBy);
+            finalResult.Id = studentResult.Id;
 
             return finalResult;
         }
 
-        // =================================================================
-        // HÀM HELPER: RÚT CHỮ TỪ FILE WORD (.DOCX) - ĐÃ FIX ĐỌC THEO PARAGRAPH
-        // =================================================================
         private string ExtractTextFromWord(Microsoft.AspNetCore.Http.IFormFile file)
         {
             try

@@ -20,9 +20,9 @@ namespace AutoGrader.API.Hubs
             await _hubContext.Clients.Group(teacherId).SendAsync("ReceiveGradingUpdate", resultId);
             await _hubContext.Clients.Group(teacherId).SendAsync("ReceiveNotification", $"Đã chấm xong bài nộp #{resultId}");
         }
+
         public async Task NotifyQueueUpdateAsync(int pendingCount)
         {
-            // Bắn thông báo tới TẤT CẢ mọi người đang online trên hệ thống
             await _hubContext.Clients.All.SendAsync("ReceiveQueueUpdate", pendingCount);
         }
     }

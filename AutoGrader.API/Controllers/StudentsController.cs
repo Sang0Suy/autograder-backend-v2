@@ -19,16 +19,13 @@ namespace AutoGrader.API.Controllers
         private readonly IRepository<Student> _studentRepository;
         private readonly IRepository<StudentResult> _resultRepository;
         private readonly IRepository<Rubric> _rubricRepository;
-
-        // 🔥 BƯỚC 1: Tiêm thêm Repository của User để lấy mảng AllowedClasses
-        // (Lưu ý: Nếu Model của bạn tên là AppUser thì đổi chữ User thành AppUser nhé)
         private readonly IRepository<User> _userRepository;
 
         public StudentsController(
             IRepository<Student> studentRepository,
             IRepository<StudentResult> resultRepository,
             IRepository<Rubric> rubricRepository,
-            IRepository<User> userRepository) // Thêm tham số này
+            IRepository<User> userRepository)
         {
             _studentRepository = studentRepository;
             _resultRepository = resultRepository;
@@ -36,9 +33,30 @@ namespace AutoGrader.API.Controllers
             _userRepository = userRepository;
         }
 
-        // ==========================================
-        // MỞ QUYỀN CHO HỌC SINH ĐỌC DANH SÁCH LỚP 
-        // ==========================================
+        private async Task<User?> GetCurrentTeacherAsync()
+        {
+            var userId = User.FindFirst("UserId")?.Value;
+            if (!string.IsNullOrEmpty(userId))
+            {
+                try
+                {
+                    var byId = await _userRepository.GetByIdAsync(userId);
+                    if (byId != null) return byId;
+                }
+                catch
+                {
+                    // Fallback to username lookup if UserId claim is not an ObjectId
+                }
+            }
+
+            var username = User.Identity?.Name ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(username)) return null;
+
+            var users = await _userRepository.GetAllAsync();
+            return users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) &&
+                                             u.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
+        }
+
         [HttpGet]
         [Authorize(Roles = "Admin,Teacher,Student")]
         public async Task<ActionResult<IEnumerable<Student>>> GetAll()
@@ -48,34 +66,91 @@ namespace AutoGrader.API.Controllers
 
             if (role == AppRoles.Teacher)
             {
-                // 🔥 BƯỚC 2: Xử lý lọc danh sách theo mảng AllowedClasses của Teacher
-                var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                var teacher = await GetCurrentTeacherAsync();
+                if (teacher == null) return Unauthorized();
 
-                var teacher = await _userRepository.GetByIdAsync(userId);
-
-                // Nếu giáo viên chưa được Admin gán bất kỳ lớp nào -> Trả về mảng rỗng (không cho xem)
-                if (teacher?.AllowedClasses == null || !teacher.AllowedClasses.Any())
+                if (teacher.AllowedClasses == null || !teacher.AllowedClasses.Any())
                 {
                     return Ok(new List<Student>());
                 }
 
-                // Chuẩn hóa tên lớp về in thường để so sánh không bị lệch
                 var allowedClasses = teacher.AllowedClasses.Select(c => c.ToLower().Trim()).ToList();
 
-                // Lọc học sinh: Chỉ lấy những em có tên lớp nằm trong mảng AllowedClasses
                 students = students.Where(s =>
                     !string.IsNullOrWhiteSpace(s.ClassName) &&
                     allowedClasses.Contains(s.ClassName.ToLower().Trim())
                 );
             }
+            else if (role == AppRoles.Student)
+            {
+                var studentCode = User.FindFirst("ReferenceId")?.Value;
+                students = students.Where(s =>
+                    !string.IsNullOrWhiteSpace(s.StudentCode) &&
+                    !string.IsNullOrWhiteSpace(studentCode) &&
+                    s.StudentCode.Equals(studentCode.Trim(), StringComparison.OrdinalIgnoreCase));
+            }
 
             return Ok(students.OrderBy(s => s.ClassName).ThenBy(s => s.StudentCode).ToList());
         }
 
-        // ==========================================
-        // KHÓA QUYỀN THÊM/XÓA HỌC SINH 
-        // ==========================================
+        [HttpGet("leaderboard")]
+        [Authorize(Roles = "Admin,Teacher,Student")]
+        public async Task<IActionResult> GetLeaderboard()
+        {
+            var students = await _studentRepository.GetAllAsync();
+            var results = await _resultRepository.GetAllAsync();
+
+            var gradedResults = results
+                .Where(r => r.IsGraded || (r.GradingDetails != null && r.GradingDetails.Any()))
+                .ToList();
+
+            var entries = students.Select(student =>
+            {
+                var myResults = gradedResults
+                    .Where(r => !string.IsNullOrWhiteSpace(r.StudentCode) &&
+                                r.StudentCode.Trim().Equals(student.StudentCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                int totalXP = myResults.Sum(r =>
+                {
+                    if (r.TotalScore >= 9) return 150;
+                    if (r.TotalScore >= 7) return 100;
+                    if (r.TotalScore >= 5) return 60;
+                    return 20;
+                });
+
+                int level = Math.Max(1, (totalXP / 500) + 1);
+                string currentRank = level >= 8 ? "Thách Đấu 💎"
+                    : level >= 6 ? "Kim Cương 💠"
+                    : level >= 4 ? "Bạch Kim 👑"
+                    : level >= 2 ? "Vàng ⭐"
+                    : "Bạc 🥈";
+
+                double averageScore = myResults.Any()
+                    ? Math.Round(myResults.Average(r => r.TotalScore), 2)
+                    : 0;
+
+                int highestScoreCount = myResults.Count(r => r.TotalScore >= 9);
+
+                return new
+                {
+                    studentCode = student.StudentCode,
+                    fullName = student.FullName,
+                    className = student.ClassName,
+                    totalXP,
+                    level,
+                    currentRank,
+                    highestScoreCount,
+                    averageScore
+                };
+            })
+            .OrderByDescending(e => e.totalXP)
+            .ThenByDescending(e => e.averageScore)
+            .ToList();
+
+            return Ok(entries);
+        }
+
         [HttpPost("import")]
         [Authorize(Roles = "Admin,Teacher")]
         public async Task<IActionResult> ImportStudents([FromBody] List<Student> studentList)
@@ -89,9 +164,9 @@ namespace AutoGrader.API.Controllers
                 if (!string.IsNullOrWhiteSpace(s.StudentCode) && s.StudentCode.StartsWith("HS"))
                 {
                     string numberPart = s.StudentCode.Substring(2);
-                    if (int.TryParse(numberPart, out int num))
+                    if (int.TryParse(numberPart, out int num) && num > maxId)
                     {
-                        if (num > maxId) maxId = num;
+                        maxId = num;
                     }
                 }
             }
@@ -130,14 +205,10 @@ namespace AutoGrader.API.Controllers
 
             if (role == AppRoles.Teacher)
             {
-                // 🔥 BƯỚC 3: Cập nhật quyền Xóa để tương thích với AllowedClasses
-                var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 var username = User.Identity?.Name;
-
-                var teacher = await _userRepository.GetByIdAsync(userId);
+                var teacher = await GetCurrentTeacherAsync();
                 var allowedClasses = teacher?.AllowedClasses?.Select(c => c.ToLower().Trim()).ToList() ?? new List<string>();
 
-                // Cho phép giáo viên xóa nếu: Học sinh do chính họ tạo RA, HOẶC học sinh đó nằm trong lớp họ quản lý
                 bool canDelete = (existing.CreatedBy == username) ||
                                  (!string.IsNullOrWhiteSpace(existing.ClassName) && allowedClasses.Contains(existing.ClassName.ToLower().Trim()));
 
@@ -151,9 +222,6 @@ namespace AutoGrader.API.Controllers
             return Ok(new { message = "Đã xóa học sinh vĩnh viễn!" });
         }
 
-        // ==========================================
-        // HOÀN THIỆN API TRẢ VỀ DASHBOARD CHO HỌC SINH
-        // ==========================================
         [HttpGet("my-grades")]
         [Authorize(Roles = "Student")]
         public async Task<IActionResult> GetMyGrades()
@@ -183,12 +251,13 @@ namespace AutoGrader.API.Controllers
             var recentProgress = myResults
                 .OrderByDescending(r => r.GradedAt)
                 .Take(5)
-                .Select(r => new {
+                .Select(r => new
+                {
                     ExamName = allRubrics.FirstOrDefault(rub => rub.Id == r.TestId)?.Title ?? "Bài kiểm tra",
                     Score = r.TotalScore,
                     Date = r.GradedAt
                 }).Reverse().ToList();
-            /*mới*/
+
             return Ok(new
             {
                 Profile = new

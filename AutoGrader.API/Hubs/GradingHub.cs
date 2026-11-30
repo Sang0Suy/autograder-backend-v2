@@ -1,22 +1,26 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using System.Threading.Tasks;
 using System;
+using System.Threading.Tasks;
 
 namespace AutoGrader.API.Hubs
 {
-    [Authorize] // Bắt buộc phải có thẻ JWT mới được kết nối
+    [Authorize]
     public class GradingHub : Hub
     {
         public override async Task OnConnectedAsync()
         {
-            // Bóc thẻ JWT lấy UserId
             var userId = Context.User?.FindFirst("UserId")?.Value;
+            var username = Context.User?.Identity?.Name;
 
             if (!string.IsNullOrEmpty(userId))
             {
-                // Đưa giáo viên này vào một "phòng kín" có tên là chính ID của họ
                 await Groups.AddToGroupAsync(Context.ConnectionId, userId);
+            }
+
+            if (!string.IsNullOrEmpty(username) && !string.Equals(username, userId, StringComparison.Ordinal))
+            {
+                await Groups.AddToGroupAsync(Context.ConnectionId, username);
             }
 
             await base.OnConnectedAsync();
@@ -25,10 +29,18 @@ namespace AutoGrader.API.Hubs
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
             var userId = Context.User?.FindFirst("UserId")?.Value;
+            var username = Context.User?.Identity?.Name;
+
             if (!string.IsNullOrEmpty(userId))
             {
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, userId);
             }
+
+            if (!string.IsNullOrEmpty(username) && !string.Equals(username, userId, StringComparison.Ordinal))
+            {
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, username);
+            }
+
             await base.OnDisconnectedAsync(exception);
         }
     }

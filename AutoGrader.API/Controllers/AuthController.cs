@@ -11,43 +11,24 @@ using System.Text;
 
 namespace AutoGrader.API.Controllers
 {
-    [ApiController]
     [Route("api/[controller]")]
+    [ApiController]
     public class AuthController : ControllerBase
     {
-        private readonly IConfiguration _configuration;
         private readonly IRepository<User> _userRepository;
+        private readonly IConfiguration _configuration;
 
-        public AuthController(IConfiguration configuration, IRepository<User> userRepository)
+        public AuthController(IRepository<User> userRepository, IConfiguration configuration)
         {
-            _configuration = configuration;
             _userRepository = userRepository;
+            _configuration = configuration;
         }
 
-        public class LoginRequest
-        {
-            public string Username { get; set; } = null!;
-            public string Password { get; set; } = null!;
-        }
-
-        public class RegisterRequest
-        {
-            public string Username { get; set; } = null!;
-            public string Password { get; set; } = null!;
-            public string FullName { get; set; } = null!;
-            public string Role { get; set; } = null!;
-            public string? ReferenceId { get; set; }
-        }
-
-        // ==========================================
-        // 1. API ĐĂNG NHẬP 
-        // ==========================================
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequest request)
         {
             string safeUsername = request.Username?.Trim() ?? "";
 
-            // 🔥 Dùng GetAllAsync để loại bỏ hoàn toàn lỗi phân biệt hoa/thường của MongoDB
             var users = await _userRepository.GetAllAsync();
             var user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase));
 
@@ -64,7 +45,6 @@ namespace AutoGrader.API.Controllers
                     };
                     await _userRepository.CreateAsync(user);
 
-                    // Lấy lại data từ DB để đảm bảo Object có ID chính thức
                     users = await _userRepository.GetAllAsync();
                     user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)) ?? user;
                 }
@@ -79,7 +59,6 @@ namespace AutoGrader.API.Controllers
                 if (!isPasswordValid) return Unauthorized("Mật khẩu không chính xác!");
             }
 
-            // Phòng hờ trường hợp CreateAsync chưa kịp map ID, ta gán tạm Guid để tạo Token không bị crash
             var safeId = string.IsNullOrEmpty(user.Id) ? Guid.NewGuid().ToString() : user.Id;
             var token = GenerateJwtToken(safeId, user.Username, user.FullName, user.Role, user.ReferenceId);
 
@@ -91,35 +70,23 @@ namespace AutoGrader.API.Controllers
                 fullName = user.FullName,
                 email = user.Email,
                 phone = user.Phone,
+                referenceId = user.ReferenceId,
                 message = $"Chào mừng {user.FullName}!"
             });
         }
 
-        // ==========================================
-        // 2. API TẠO TÀI KHOẢN (CHỈ ADMIN MỚI ĐƯỢC DÙNG)
-        // ==========================================
         [HttpPost("register")]
         [Authorize(Roles = AppRoles.Admin)]
         public async Task<IActionResult> Register([FromBody] RegisterRequest request)
         {
+            string safeUsername = request.Username?.Trim() ?? "";
             var users = await _userRepository.GetAllAsync();
-            if (users.Any(u => u.Username.Equals(request.Username?.Trim(), StringComparison.OrdinalIgnoreCase)))
-            {
-                return BadRequest("Tên đăng nhập này đã được sử dụng!");
-            }
-
-            if (request.Role == AppRoles.Student && !string.IsNullOrEmpty(request.ReferenceId))
-            {
-                bool isCodeMapped = users.Any(u => u.Role == AppRoles.Student && u.ReferenceId == request.ReferenceId);
-                if (isCodeMapped)
-                {
-                    return BadRequest($"Mã học sinh '{request.ReferenceId}' này đã được cấp cho một tài khoản khác rồi!");
-                }
-            }
+            if (users.Any(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase)))
+                return BadRequest("Tên đăng nhập đã tồn tại!");
 
             var newUser = new User
             {
-                Username = request.Username!.Trim(),
+                Username = safeUsername,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
                 FullName = request.FullName,
                 Role = request.Role,
@@ -127,8 +94,7 @@ namespace AutoGrader.API.Controllers
             };
 
             await _userRepository.CreateAsync(newUser);
-
-            return Ok(new { message = $"Đã cấp tài khoản thành công cho {request.FullName} ({request.Role})" });
+            return Ok(new { message = $"Đã tạo tài khoản {request.Role} thành công!" });
         }
 
         private string GenerateJwtToken(string userId, string username, string fullName, string role, string? referenceId)
@@ -162,15 +128,13 @@ namespace AutoGrader.API.Controllers
             return tokenHandler.WriteToken(token);
         }
 
-        // ==========================================
-        // 3. LẤY DANH SÁCH TÀI KHOẢN
-        // ==========================================
         [HttpGet("users")]
         [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Teacher}")]
         public async Task<IActionResult> GetAllUsers()
         {
             var users = await _userRepository.GetAllAsync();
-            var safeUsers = users.Select(u => new {
+            var safeUsers = users.Select(u => new
+            {
                 u.Id,
                 u.Username,
                 u.FullName,
@@ -192,7 +156,7 @@ namespace AutoGrader.API.Controllers
         }
 
         [HttpPut("{id}/assign-classes")]
-        [Authorize]
+        [Authorize(Roles = AppRoles.Admin)]
         public async Task<IActionResult> AssignClassesToTeacher(string id, [FromBody] List<string> allowedClasses)
         {
             var teacher = await _userRepository.GetByIdAsync(id);
@@ -209,13 +173,21 @@ namespace AutoGrader.API.Controllers
             return Ok(new { Message = "Đã cập nhật phân công lớp thành công!", AllowedClasses = cleanClasses });
         }
 
-        // ==========================================
-        // 4.5. LẤY THÔNG TIN HỒ SƠ TỪ MONGODB (MỚI)
-        // ==========================================
+        private bool IsSelfOrAdmin(string targetUsername)
+        {
+            if (User.IsInRole(AppRoles.Admin)) return true;
+            var currentUsername = User.Identity?.Name;
+            return !string.IsNullOrWhiteSpace(currentUsername) &&
+                   string.Equals(currentUsername.Trim(), targetUsername.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
         [HttpGet("profile/{username}")]
+        [Authorize]
         public async Task<IActionResult> GetProfile(string username)
         {
             string safeUsername = username?.Trim() ?? "";
+            if (!IsSelfOrAdmin(safeUsername)) return Forbid();
+
             var users = await _userRepository.GetAllAsync();
             var user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase));
 
@@ -234,13 +206,13 @@ namespace AutoGrader.API.Controllers
             });
         }
 
-        // ==========================================
-        // 5. ĐỔI MẬT KHẨU (GIỮ NGUYÊN 100% HỒ SƠ CŨ)
-        // ==========================================
         [HttpPost("change-password")]
+        [Authorize]
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordDto dto)
         {
             string safeUsername = dto.Username?.Trim() ?? "";
+            if (!IsSelfOrAdmin(safeUsername)) return Forbid();
+
             var users = await _userRepository.GetAllAsync();
             var user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase));
 
@@ -255,11 +227,9 @@ namespace AutoGrader.API.Controllers
                 return BadRequest(new { message = "Mật khẩu hiện tại không chính xác!" });
             }
 
-            // Chỉ thay đổi đúng trường PasswordHash, giữ nguyên FullName, Email, Phone, Role, AllowedClasses
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
             await _userRepository.UpdateAsync(user.Id!, user);
 
-            // Trả về kèm thông tin hồ sơ hiện có để Frontend đồng bộ không bị mất
             return Ok(new
             {
                 message = "Đổi mật khẩu thành công!",
@@ -269,13 +239,13 @@ namespace AutoGrader.API.Controllers
             });
         }
 
-        // ==========================================
-        // 6. CẬP NHẬT THÔNG TIN CÁ NHÂN
-        // ==========================================
         [HttpPut("profile")]
+        [Authorize]
         public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileDto dto)
         {
             string safeUsername = dto.Username?.Trim() ?? "";
+            if (!IsSelfOrAdmin(safeUsername)) return Forbid();
+
             var users = await _userRepository.GetAllAsync();
             var user = users.FirstOrDefault(u => !string.IsNullOrEmpty(u.Username) && u.Username.Equals(safeUsername, StringComparison.OrdinalIgnoreCase));
 
@@ -301,5 +271,8 @@ namespace AutoGrader.API.Controllers
                 phone = user.Phone ?? ""
             });
         }
+
+        public class LoginRequest { public string Username { get; set; } = ""; public string Password { get; set; } = ""; }
+        public class RegisterRequest { public string Username { get; set; } = ""; public string Password { get; set; } = ""; public string FullName { get; set; } = ""; public string Role { get; set; } = ""; public string? ReferenceId { get; set; } }
     }
 }

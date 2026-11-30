@@ -22,6 +22,7 @@ namespace AutoGrader.Infrastructure.Services
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<GradingBackgroundWorker> _logger;
         private readonly string _queueName = "AIGradingQueue";
+        private const int MaxRetries = 2;
 
         public GradingBackgroundWorker(IServiceProvider serviceProvider, ILogger<GradingBackgroundWorker> logger)
         {
@@ -36,55 +37,113 @@ namespace AutoGrader.Infrastructure.Services
             string rabbitMqUrl = Environment.GetEnvironmentVariable("RABBITMQ_URL") ?? "amqp://localhost:5672";
             var factory = new ConnectionFactory { Uri = new Uri(rabbitMqUrl) };
 
-            // Dùng các hàm Async của RabbitMQ v7.x
-            var connection = await factory.CreateConnectionAsync();
-            var channel = await connection.CreateChannelAsync();
+            var connection = await factory.CreateConnectionAsync(stoppingToken);
+            var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
-            await channel.QueueDeclareAsync(queue: _queueName, durable: true, exclusive: false, autoDelete: false, arguments: null);
-
-            // QOS: Bắt worker chỉ lấy 1 bài ra chấm mỗi lần, chấm xong mới lấy tiếp (Tránh nghẽn CPU)
-            await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false);
+            await channel.QueueDeclareAsync(queue: _queueName, durable: true, exclusive: false, autoDelete: false, arguments: null, cancellationToken: stoppingToken);
+            await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
 
             var consumer = new AsyncEventingBasicConsumer(channel);
 
-            // Sự kiện ReceivedAsync sẽ tự động kích hoạt khi có tin nhắn mới
             consumer.ReceivedAsync += async (model, ea) =>
             {
                 var body = ea.Body.ToArray();
                 var message = Encoding.UTF8.GetString(body);
-                var workItem = JsonSerializer.Deserialize<GradingTaskPayload>(message);
+                GradingTaskPayload? workItem = null;
 
                 try
                 {
-                    _logger.LogInformation($"[RABBITMQ WORKER] Đã rút bài {workItem.ResultId} khỏi hàng đợi. Bắt đầu xử lý...");
+                    workItem = JsonSerializer.Deserialize<GradingTaskPayload>(message);
+                    if (workItem == null)
+                    {
+                        await channel.BasicAckAsync(deliveryTag: ea.DeliveryTag, multiple: false);
+                        return;
+                    }
 
-                    // 👉 GỌI LOGIC CHẤM BÀI CHÍNH
+                    _logger.LogInformation($"[RABBITMQ WORKER] Đã rút bài {workItem.ResultId} khỏi hàng đợi. Bắt đầu xử lý...");
                     await ProcessGradingJobAsync(workItem, channel, stoppingToken);
 
-                    // 🔥 THÀNH CÔNG -> Gửi cờ ACK (Acknowledge) báo RabbitMQ xóa tin nhắn đi
                     await channel.BasicAckAsync(deliveryTag: ea.DeliveryTag, multiple: false);
                     _logger.LogInformation($"[RABBITMQ WORKER] Đã gửi ACK cho bài {workItem.ResultId}. Hoàn thành!");
                 }
+                catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning($"[RABBITMQ WORKER] Tác vụ {workItem?.ResultId} đã bị giáo viên hủy.");
+                    if (workItem != null)
+                    {
+                        await MarkResultStatusAsync(workItem.ResultId, "(Đã hủy chấm bài)");
+                    }
+                    await channel.BasicAckAsync(deliveryTag: ea.DeliveryTag, multiple: false);
+                }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, $"[RABBITMQ WORKER] Lỗi chấm bài {workItem.ResultId}. Trả lại vào Queue để thử lại sau!");
-                    // 🛑 THẤT BẠI -> Gửi cờ NACK (Negative Acknowledge) để đẩy bài trở lại hàng đợi, không bị mất bài!
-                    await channel.BasicNackAsync(deliveryTag: ea.DeliveryTag, multiple: false, requeue: true);
+                    int retryCount = 0;
+                    if (ea.BasicProperties?.Headers != null &&
+                        ea.BasicProperties.Headers.TryGetValue("x-retry-count", out var rawRetry) &&
+                        rawRetry is int count)
+                    {
+                        retryCount = count;
+                    }
+
+                    if (retryCount < MaxRetries)
+                    {
+                        _logger.LogError(ex, $"[RABBITMQ WORKER] Lỗi chấm bài {workItem?.ResultId} (lần {retryCount + 1}/{MaxRetries}). Đẩy lại queue.");
+                        var props = new BasicProperties
+                        {
+                            Persistent = true,
+                            Headers = new Dictionary<string, object?> { ["x-retry-count"] = retryCount + 1 }
+                        };
+                        await channel.BasicPublishAsync(exchange: "", routingKey: _queueName, mandatory: false, basicProperties: props, body: ea.Body);
+                        await channel.BasicAckAsync(deliveryTag: ea.DeliveryTag, multiple: false);
+                    }
+                    else
+                    {
+                        _logger.LogError(ex, $"[RABBITMQ WORKER] Bài {workItem?.ResultId} thất bại sau {MaxRetries} lần thử. Dừng retry.");
+                        if (workItem != null)
+                        {
+                            await MarkResultStatusAsync(workItem.ResultId, $"(Lỗi AI chấm bài: {ex.Message})");
+                        }
+                        await channel.BasicNackAsync(deliveryTag: ea.DeliveryTag, multiple: false, requeue: false);
+                    }
                 }
             };
 
-            // Bắt đầu lắng nghe
-            await channel.BasicConsumeAsync(queue: _queueName, autoAck: false, consumer: consumer);
+            await channel.BasicConsumeAsync(queue: _queueName, autoAck: false, consumer: consumer, cancellationToken: stoppingToken);
 
-            // Giữ cho Background Worker luôn sống cho đến khi ứng dụng bị tắt
             while (!stoppingToken.IsCancellationRequested)
             {
                 await Task.Delay(1000, stoppingToken);
             }
 
-            // Dọn dẹp khi tắt server
             await channel.CloseAsync();
             await connection.CloseAsync();
+        }
+
+        private async Task MarkResultStatusAsync(string resultId, string statusSuffix)
+        {
+            try
+            {
+                using var scope = _serviceProvider.CreateScope();
+                var resultRepo = scope.ServiceProvider.GetRequiredService<IRepository<StudentResult>>();
+                var cancelManager = scope.ServiceProvider.GetRequiredService<ITaskCancellationManager>();
+                var notifier = scope.ServiceProvider.GetRequiredService<IGradingNotificationService>();
+
+                cancelManager.RemoveTask(resultId);
+                var studentResult = await resultRepo.GetByIdAsync(resultId);
+                if (studentResult != null)
+                {
+                    studentResult.PaperImageUrl = studentResult.PaperImageUrl
+                        .Replace("(Đang chờ AI chấm...)", statusSuffix)
+                        .Trim();
+                    studentResult.IsGraded = false;
+                    await resultRepo.UpdateAsync(resultId, studentResult);
+                    await notifier.NotifyGradingCompletedAsync(studentResult.Id, studentResult.CreatedBy);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Không thể cập nhật trạng thái lỗi cho bài {resultId}");
+            }
         }
 
         private async Task ProcessGradingJobAsync(GradingTaskPayload workItem, IChannel channel, CancellationToken stoppingToken)
@@ -99,81 +158,88 @@ namespace AutoGrader.Infrastructure.Services
             var httpClientFactory = scope.ServiceProvider.GetRequiredService<IHttpClientFactory>();
             var ocrService = scope.ServiceProvider.GetRequiredService<IOcrService>();
 
-            // Báo SignalR số lượng đang kẹt (Đếm trực tiếp từ RabbitMQ)
-            var queueInfo = await channel.QueueDeclarePassiveAsync(_queueName);
+            var queueInfo = await channel.QueueDeclarePassiveAsync(_queueName, stoppingToken);
             await notifier.NotifyQueueUpdateAsync((int)queueInfo.MessageCount);
 
             var jobToken = cancelManager.AddTask(workItem.ResultId);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, jobToken);
 
-            string textForAI = workItem.ExtractedText;
-
-            // 1. Quét OCR
-            if (string.IsNullOrWhiteSpace(textForAI) && !string.IsNullOrWhiteSpace(workItem.ImageUrl))
+            try
             {
-                var client = httpClientFactory.CreateClient();
-                using var imageStream = await client.GetStreamAsync(workItem.ImageUrl, linkedCts.Token);
-                textForAI = await ocrService.ExtractTextFromImageAsync(imageStream);
+                string textForAI = workItem.ExtractedText;
 
-                if (string.IsNullOrWhiteSpace(textForAI)) throw new Exception("OCR không đọc được chữ nào!");
-            }
-
-            // 2. Gemini chấm
-            // Giả định workItem có ImageUrl và RubricId. Nếu không có, bạn hãy dùng chuỗi rỗng ""
-            var aiResult = await aiGradingService.GradeAnswerAsync(textForAI, workItem.RubricJson, workItem.ImageUrl ?? "", "", linkedCts.Token);
-            // 3. Cập nhật DB
-            var studentResult = await resultRepo.GetByIdAsync(workItem.ResultId);
-            if (studentResult != null)
-            {
-                studentResult.TotalScore = aiResult.TotalScore;
-                studentResult.PaperImageUrl = studentResult.PaperImageUrl.Replace("(Đang chờ AI chấm...)", "").Trim();
-
-                if (!string.IsNullOrWhiteSpace(aiResult.StudentCode)) studentResult.StudentCode = aiResult.StudentCode.Trim();
-
-                bool isAutoMode = workItem.StudentCode == "AUTO" || string.IsNullOrWhiteSpace(workItem.StudentCode);
-
-                if (!isAutoMode)
+                if (string.IsNullOrWhiteSpace(textForAI) && !string.IsNullOrWhiteSpace(workItem.ImageUrl))
                 {
-                    studentResult.StudentCode = workItem.StudentCode;
-                    studentResult.StudentName = workItem.StudentName;
+                    var client = httpClientFactory.CreateClient();
+                    using var imageStream = await client.GetStreamAsync(workItem.ImageUrl, linkedCts.Token);
+                    textForAI = await ocrService.ExtractTextFromImageAsync(imageStream);
+
+                    if (string.IsNullOrWhiteSpace(textForAI)) throw new Exception("OCR không đọc được chữ nào!");
                 }
-                else
+
+                var studentResult = await resultRepo.GetByIdAsync(workItem.ResultId);
+                string rubricId = studentResult?.TestId ?? string.Empty;
+
+                var aiResult = await aiGradingService.GradeAnswerAsync(
+                    textForAI,
+                    workItem.RubricJson,
+                    workItem.ImageUrl ?? "",
+                    rubricId,
+                    linkedCts.Token);
+
+                if (studentResult != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(aiResult.StudentCode))
+                    studentResult.TotalScore = aiResult.TotalScore;
+                    studentResult.IsGraded = true;
+                    studentResult.GradedAt = DateTime.UtcNow;
+                    studentResult.PaperImageUrl = studentResult.PaperImageUrl.Replace("(Đang chờ AI chấm...)", "").Trim();
+
+                    if (!string.IsNullOrWhiteSpace(aiResult.StudentCode)) studentResult.StudentCode = aiResult.StudentCode.Trim();
+
+                    bool isAutoMode = workItem.StudentCode == "AUTO" || string.IsNullOrWhiteSpace(workItem.StudentCode);
+
+                    if (!isAutoMode)
                     {
-                        studentResult.StudentCode = aiResult.StudentCode.Trim();
-                        var allStudents = await studentRepo.GetAllAsync();
-                        var foundStudent = allStudents.FirstOrDefault(s => s.StudentCode.Trim().ToLower() == studentResult.StudentCode.ToLower());
-                        if (foundStudent != null) studentResult.StudentName = foundStudent.FullName;
-                        else studentResult.StudentName = !string.IsNullOrWhiteSpace(aiResult.StudentName) ? aiResult.StudentName.Trim() : studentResult.StudentCode;
+                        studentResult.StudentCode = workItem.StudentCode;
+                        studentResult.StudentName = workItem.StudentName;
                     }
-                    else if (!string.IsNullOrWhiteSpace(aiResult.StudentName)) studentResult.StudentName = aiResult.StudentName.Trim();
-                    else studentResult.StudentName = "Khách vãng lai";
+                    else
+                    {
+                        if (!string.IsNullOrWhiteSpace(aiResult.StudentCode))
+                        {
+                            studentResult.StudentCode = aiResult.StudentCode.Trim();
+                            var allStudents = await studentRepo.GetAllAsync();
+                            var foundStudent = allStudents.FirstOrDefault(s => s.StudentCode.Trim().ToLower() == studentResult.StudentCode.ToLower());
+                            if (foundStudent != null) studentResult.StudentName = foundStudent.FullName;
+                            else studentResult.StudentName = !string.IsNullOrWhiteSpace(aiResult.StudentName) ? aiResult.StudentName.Trim() : studentResult.StudentCode;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(aiResult.StudentName)) studentResult.StudentName = aiResult.StudentName.Trim();
+                        else studentResult.StudentName = "Khách vãng lai";
+                    }
+
+                    studentResult.GradingDetails = aiResult.Details.Select(d => new GradingDetail
+                    {
+                        QuestionNumber = d.QuestionNumber,
+                        RecognizedText = d.RecognizedText,
+                        AwardedScore = d.AwardedScore,
+                        AIFeedback = d.AIFeedback,
+                        FinalScore = d.AwardedScore,
+                        TeacherCorrection = "",
+                        IsTeacherModified = false
+                    }).ToList();
+
+                    await resultRepo.UpdateAsync(workItem.ResultId, studentResult);
+                    await SyncScoreToStudentDashboardAsync(studentResult, studentRepo, rubricService);
+
+                    await notifier.NotifyGradingCompletedAsync(studentResult.Id, studentResult.CreatedBy);
                 }
-
-                studentResult.GradingDetails = aiResult.Details.Select(d => new GradingDetail
-                {
-                    QuestionNumber = d.QuestionNumber,
-                    RecognizedText = d.RecognizedText,
-                    AwardedScore = d.AwardedScore,
-                    AIFeedback = d.AIFeedback,
-                    FinalScore = d.AwardedScore,
-                    TeacherCorrection = "",
-                    IsTeacherModified = false
-                }).ToList();
-
-                await resultRepo.UpdateAsync(workItem.ResultId, studentResult);
-                await SyncScoreToStudentDashboardAsync(studentResult, studentRepo, rubricService);
-
-                // 4. Bắn SignalR
-                await notifier.NotifyGradingCompletedAsync(studentResult.Id, studentResult.CreatedBy);
             }
-
-            cancelManager.RemoveTask(workItem.ResultId);
-
-            // Cập nhật lại số lượng hàng chờ sau khi xong 1 bài
-            var afterQueueInfo = await channel.QueueDeclarePassiveAsync(_queueName);
-            await notifier.NotifyQueueUpdateAsync((int)afterQueueInfo.MessageCount);
+            finally
+            {
+                cancelManager.RemoveTask(workItem.ResultId);
+                var afterQueueInfo = await channel.QueueDeclarePassiveAsync(_queueName, stoppingToken);
+                await notifier.NotifyQueueUpdateAsync((int)afterQueueInfo.MessageCount);
+            }
         }
 
         private async Task SyncScoreToStudentDashboardAsync(StudentResult studentResult, IRepository<Student> studentRepo, IRubricService rubricService)
@@ -193,9 +259,10 @@ namespace AutoGrader.Infrastructure.Services
                     if (rubric != null)
                     {
                         var titleLower = rubric.Title.ToLower();
-                        if (titleLower.Contains("15p") || titleLower.Contains("15 phút")) targetColumn = "Điểm 15p";
-                        else if (titleLower.Contains("45p") || titleLower.Contains("45 phút")) targetColumn = "Điểm 45p";
-                        else if (titleLower.Contains("thường xuyên") || titleLower.Contains("tx")) targetColumn = "Điểm TX";
+                        var examTypeLower = (rubric.ExamType ?? string.Empty).ToLower();
+                        if (titleLower.Contains("15p") || titleLower.Contains("15 phút") || examTypeLower.Contains("15")) targetColumn = "Điểm 15p";
+                        else if (titleLower.Contains("45p") || titleLower.Contains("45 phút") || titleLower.Contains("giữa kỳ") || examTypeLower.Contains("45")) targetColumn = "Điểm 45p";
+                        else if (titleLower.Contains("thường xuyên") || titleLower.Contains("tx") || examTypeLower.Contains("thường xuyên")) targetColumn = "Điểm TX";
                     }
                 }
                 student.ExtraAttributes[targetColumn] = studentResult.TotalScore;

@@ -1,11 +1,12 @@
 ﻿import { useState } from 'react'
 import { Button } from "@/components/ui/button"
-import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Home as HomeIcon, Database  } from "lucide-react"
+import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Database } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import Login from './pages/Login'
 import UploadStation from './components/features/UploadStation'
 import RubricManager from './components/features/RubricManager'
+import QuestionBankManager from './components/features/QuestionBankManager'
 import GradingHistory from './components/features/GradingHistory'
 import ClassManager from './components/features/ClassManager'
 import AccountManager from './components/features/AccountManager'
@@ -15,39 +16,57 @@ import Home from './pages/Home'
 import ProfileModal from './components/features/ProfileModal'
 import FeedbackModal from './components/features/FeedbackModal'
 import { Toaster, toast } from 'sonner'
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import PlagiarismDashboard from './components/features/PlagiarismDashboard'
-import NotificationBell from './components/features/NotificationBell'
-import OfflineScanner from './components/features/OfflineScanner'
-import EcosystemSync from './components/features/EcosystemSync'
-import SupportChatbot from './components/features/SupportChatbot'
-import QuestionBankManager from './components/features/QuestionBankManager'
+import NotificationBell from './components/features/NotificationBell';
+import OfflineScanner from './components/features/OfflineScanner';
+import EcosystemSync from './components/features/EcosystemSync';
+import SupportChatbot from './components/features/SupportChatbot';
 
+type TabType = 'upload' | 'rubric' | 'questionBank' | 'history' | 'class' | 'account' | 'plagiarism' | 'scanner' | 'sync';
 
-type TabType = 'upload' | 'rubric' | 'history' | 'class' | 'account' | 'plagiarism' | 'scanner' | 'sync' | 'questionBank';
+const STAFF_ONLY_TABS: TabType[] = ['rubric', 'questionBank', 'account', 'plagiarism', 'sync'];
 
-// Giao diện chính sau khi đăng nhập
+function getSafeUsername(): string {
+    const stored = localStorage.getItem('username');
+    if (stored) return stored;
+
+    const token = localStorage.getItem('token');
+    if (token) {
+        try {
+            const payload = JSON.parse(atob(token.split('.')[1]));
+            return payload.sub || payload.unique_name || payload.name || '';
+        } catch {
+            // ignore
+        }
+    }
+    return localStorage.getItem('ReferenceId') || '';
+}
+
 function MainApp() {
     const navigate = useNavigate();
     const location = useLocation();
+    const { id: routeExamId } = useParams<{ id: string }>();
 
-    // 🔥 GOM TOÀN BỘ STATE LÊN ĐẦU ĐỂ QUẢN LÝ
     const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('token'))
     const [userRole, setUserRole] = useState(localStorage.getItem('role') || '')
+    const isStaff = userRole === 'Admin' || userRole === 'Teacher';
+    const isStudent = userRole === 'Student';
+
     const [activeTab, setActiveTab] = useState<TabType>(() => {
-        return (localStorage.getItem('currentTab') as TabType) || 'upload';
+        const saved = (localStorage.getItem('currentTab') as TabType) || 'upload';
+        if ((localStorage.getItem('role') || '') === 'Student' && STAFF_ONLY_TABS.includes(saved)) {
+            return 'upload';
+        }
+        return saved;
     })
 
-    // State xử lý phòng thi
-    const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
-    const isOnline = currentPath.startsWith('/thi-truc-tuyen/');
-    const routeId = isOnline ? currentPath.split('/thi-truc-tuyen/')[1] : '';
-    const [isOnlineExamMode] = useState(isOnline)
-    const [examTestId] = useState(routeId)
+    const isOnlineExamMode = location.pathname.startsWith('/thi-truc-tuyen/') && !!routeExamId;
+    const examTestId = routeExamId || '';
+
     const [isExamModalOpen, setIsExamModalOpen] = useState(false);
     const [examCode, setExamCode] = useState('');
 
-    // State xử lý Modal
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
 
@@ -61,26 +80,27 @@ function MainApp() {
             toast.error("🚪 Cửa phòng thi đang khóa! Bạn phải nhập Mã phòng vào đã chứ! 😆");
             return;
         }
+        setIsExamModalOpen(false);
         navigate(`/thi-truc-tuyen/${examCode.trim()}`);
     }
 
     const handleLogout = () => {
         localStorage.removeItem('token')
         localStorage.removeItem('role')
+        localStorage.removeItem('username')
+        localStorage.removeItem('FullName')
         localStorage.removeItem('ReferenceId')
         localStorage.removeItem('currentTab')
         setIsAuthenticated(false)
         setUserRole('')
         setActiveTab('upload')
-        navigate('/'); // Đăng xuất xong thì đá về Landing Page
+        navigate('/');
     }
 
-    // Nếu chưa đăng nhập, đá ra trang Login
     if (!isAuthenticated) {
         return <Navigate to="/login" state={{ from: location }} replace />;
     }
 
-    // NẾU ĐANG Ở ĐƯỜNG DẪN THI TRỰC TUYẾN
     if (isOnlineExamMode) {
         const currentStudentCode = localStorage.getItem('ReferenceId') || "HS_TEST_001";
         return (
@@ -101,7 +121,9 @@ function MainApp() {
         )
     }
 
-    // GIAO DIỆN CHÍNH (DASHBOARD GLASSMORPHISM)
+    const resolvedUsername = getSafeUsername();
+    const resolvedFullName = localStorage.getItem('FullName') || '';
+
     return (
         <div className="min-h-screen relative text-slate-900 p-4 md:p-8 print:p-0 print:bg-white">
 
@@ -111,22 +133,17 @@ function MainApp() {
 
             <div className="max-w-[1400px] mx-auto space-y-6 print:space-y-0 relative z-10">
 
-                {/* 🔥 HEADER ĐÃ ĐƯỢC DỌN DẸP SẠCH SẼ - KHÔNG OVERFLOW CẮT MENU */}
                 <div className="sticky top-2 md:top-4 z-50 flex flex-col xl:flex-row items-center justify-between bg-white/80 backdrop-blur-2xl p-4 md:p-6 rounded-[2rem] shadow-[0_10px_40px_rgb(0,0,0,0.08)] border border-white print:hidden relative gap-4 md:gap-6 transition-all">
 
-                    {/* 1. LỚP BACKGROUND ĐƯỢC TÁCH RIÊNG */}
                     <div className="absolute inset-0 rounded-[2rem] overflow-hidden pointer-events-none -z-10">
                         <div className="absolute top-0 left-0 w-64 h-64 bg-gradient-to-br from-indigo-100 to-blue-50 rounded-full blur-3xl opacity-70 -translate-x-1/3 -translate-y-1/3"></div>
                     </div>
 
-                    {/* 2. LỚP NỘI DUNG BÊN TRÊN */}
                     <div className="flex items-center justify-between w-full xl:w-auto">
-                        <div>
-                            <Link to="/" title="Về trang chủ" className="cursor-pointer hover:opacity-85 transition-opacity block">
-                                <h1 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
-                                    AutoGrader System <span className="inline-block animate-bounce ml-1">🤖</span>
-                                </h1>
-                            </Link>
+                        <div className="cursor-pointer" onClick={() => navigate('/')}>
+                            <h1 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
+                                AutoGrader System <span className="inline-block animate-bounce ml-1">🤖</span>
+                            </h1>
                             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 mt-1.5">
                                 <p className="text-slate-500 font-medium text-sm whitespace-nowrap">Hệ thống tự động chấm điểm bằng AI</p>
                                 <span className="px-3 py-1 bg-indigo-100/80 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200/60 shadow-sm backdrop-blur-sm w-fit">
@@ -141,7 +158,7 @@ function MainApp() {
 
                     <div className="flex flex-wrap items-center justify-center xl:justify-end gap-2.5 w-full xl:w-auto">
 
-                        {userRole === 'Student' && (
+                        {isStudent && (
                             <Button
                                 onClick={() => setIsExamModalOpen(true)}
                                 className="rounded-full px-6 font-bold shadow-md transition-all duration-300 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-none transform hover:scale-105"
@@ -163,10 +180,10 @@ function MainApp() {
                             className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'class' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
                             variant={activeTab === 'class' ? 'default' : 'outline'}
                         >
-                            {userRole === 'Student' ? 'Bảng Điểm Của Tôi' : 'Quản Lý Lớp Học'}
+                            {isStudent ? 'Bảng Điểm Của Tôi' : 'Quản Lý Lớp Học'}
                         </Button>
 
-                        {userRole !== 'Student' && (
+                        {isStaff && (
                             <Button
                                 onClick={() => switchTab('rubric')}
                                 className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'rubric' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
@@ -176,15 +193,25 @@ function MainApp() {
                             </Button>
                         )}
 
+                        {isStaff && (
+                            <Button
+                                onClick={() => switchTab('questionBank')}
+                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'questionBank' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
+                                variant={activeTab === 'questionBank' ? 'default' : 'outline'}
+                            >
+                                <Database className="w-4 h-4 mr-2" /> Ngân Hàng Đề
+                            </Button>
+                        )}
+
                         <Button
                             onClick={() => switchTab('history')}
                             className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'history' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
                             variant={activeTab === 'history' ? 'default' : 'outline'}
                         >
-                            {userRole === 'Student' ? 'Lịch Sử Của Tôi' : 'Lịch Sử Chấm Bài'}
+                            {isStudent ? 'Lịch Sử Của Tôi' : 'Lịch Sử Chấm Bài'}
                         </Button>
 
-                        {(userRole === 'Admin' || userRole === 'Teacher') && (
+                        {isStaff && (
                             <Button
                                 onClick={() => switchTab('account')}
                                 className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'account' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
@@ -194,7 +221,7 @@ function MainApp() {
                             </Button>
                         )}
 
-                        {userRole !== 'Student' && (
+                        {isStaff && (
                             <Button
                                 onClick={() => switchTab('plagiarism')}
                                 className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'plagiarism' ? 'bg-gradient-to-r from-red-500 to-rose-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-red-50 hover:text-red-600 border-white'}`}
@@ -212,7 +239,7 @@ function MainApp() {
                             📸 Máy Quét Offline
                         </Button>
 
-                        {userRole !== 'Student' && (
+                        {isStaff && (
                             <Button
                                 onClick={() => switchTab('sync')}
                                 className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'sync' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
@@ -221,23 +248,8 @@ function MainApp() {
                                 <Cloud className="w-4 h-4 mr-2" /> Đồng Bộ LMS
                             </Button>
                         )}
-                        {userRole !== 'Student' && (
-                            <Button
-                                onClick={() => switchTab('questionBank')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'questionBank' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                                variant={activeTab === 'questionBank' ? 'default' : 'outline'}
-                            >
-                                <Database className="w-4 h-4 mr-2" /> Ngân Hàng Đề
-                            </Button>
-                        )}
+
                         <div className="hidden xl:flex items-center pl-4 ml-2 border-l border-slate-200/60 gap-2 relative z-50">
-                            <Link
-                                to="/"
-                                className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-full transition-colors"
-                            >
-                                <HomeIcon className="w-4 h-4" />
-                                <span>Trang chủ</span>
-                            </Link>
                             <Button variant="ghost" onClick={() => setIsFeedbackModalOpen(true)} className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-full font-bold px-4">
                                 <Star className="w-4 h-4 mr-2" /> Đánh giá
                             </Button>
@@ -257,19 +269,18 @@ function MainApp() {
 
                 <div className="min-h-[600px] print:p-0 print:border-none print:shadow-none print:bg-white animate-in slide-in-from-bottom-4 duration-500 fade-in">
                     {activeTab === 'upload' && <UploadStation />}
-                    {activeTab === 'rubric' && userRole !== 'Student' && <RubricManager />}
+                    {activeTab === 'rubric' && isStaff && <RubricManager />}
+                    {activeTab === 'questionBank' && isStaff && <QuestionBankManager />}
                     {activeTab === 'history' && <GradingHistory />}
-                    {activeTab === 'class' && userRole === 'Student' && <StudentDashboard />}
-                    {activeTab === 'class' && userRole !== 'Student' && <ClassManager />}
-                    {activeTab === 'plagiarism' && userRole !== 'Student' && <PlagiarismDashboard />}
-                    {activeTab === 'account' && userRole !== 'Student' && <AccountManager />}
+                    {activeTab === 'class' && isStudent && <StudentDashboard />}
+                    {activeTab === 'class' && isStaff && <ClassManager />}
+                    {activeTab === 'plagiarism' && isStaff && <PlagiarismDashboard />}
+                    {activeTab === 'account' && isStaff && <AccountManager />}
                     {activeTab === 'scanner' && <OfflineScanner />}
-                    {activeTab === 'sync' && userRole !== 'Student' && <EcosystemSync />}
-                    {activeTab === 'questionBank' && userRole !== 'Student' && <QuestionBankManager />}
+                    {activeTab === 'sync' && isStaff && <EcosystemSync />}
                 </div>
             </div>
 
-            {/* 🔥 MODAL VÀO PHÒNG THI */}
             <Dialog open={isExamModalOpen} onOpenChange={setIsExamModalOpen}>
                 <DialogContent className="sm:max-w-[420px] bg-white/95 backdrop-blur-xl rounded-[2rem] p-0 border-white shadow-2xl overflow-hidden">
                     <div className="h-2 bg-gradient-to-r from-emerald-400 to-teal-500 w-full absolute top-0 left-0"></div>
@@ -302,23 +313,22 @@ function MainApp() {
 
             <Toaster richColors position="top-right" />
 
-            {/* 🔥 MODAL HỒ SƠ & ĐỔI MẬT KHẨU */}
             <ProfileModal
                 isOpen={isProfileModalOpen}
                 onClose={() => setIsProfileModalOpen(false)}
                 userData={{
-                    username: localStorage.getItem('ReferenceId') || 'User',
+                    username: resolvedUsername || 'User',
+                    fullName: resolvedFullName,
                     role: userRole
                 }}
             />
 
-            {/* 🔥 MODAL FEEDBACK */}
             <FeedbackModal
                 isOpen={isFeedbackModalOpen}
                 onClose={() => setIsFeedbackModalOpen(false)}
                 userData={{
-                    username: localStorage.getItem('ReferenceId') || 'User',
-                    fullName: localStorage.getItem('FullName') || '',
+                    username: resolvedUsername || 'User',
+                    fullName: resolvedFullName,
                     role: userRole
                 }}
             />
@@ -331,19 +341,10 @@ function App() {
     return (
         <BrowserRouter>
             <Routes>
-                {/* Trang chủ - Landing Page */}
                 <Route path="/" element={<Home />} />
-
-                {/* Trang Đăng nhập */}
                 <Route path="/login" element={<Login onLoginSuccess={() => { window.location.href = '/app'; }} />} />
-
-                {/* Giao diện chính của AppKiemDo */}
                 <Route path="/app" element={<MainApp />} />
-
-                {/* Phòng thi trực tuyến */}
                 <Route path="/thi-truc-tuyen/:id" element={<MainApp />} />
-
-                {/* 404 - Xử lý đường dẫn không hợp lệ */}
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
         </BrowserRouter>

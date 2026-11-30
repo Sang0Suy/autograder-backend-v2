@@ -17,37 +17,37 @@ export default function Login({ onLoginSuccess }: { onLoginSuccess: () => void }
 
         try {
             setIsLoading(true)
-            // Gọi xuống API AuthController của C#
             const res = await axios.post('/api/Auth/login', {
                 username,
                 password
             })
 
-            // 🔥 FIX: Bắt trường hợp C# API trả về { success: false, message: "Sai MK" } nhưng HTTP vẫn là 200 OK
             if (res.data.success === false) {
                 toast.error(res.data.message || "Sai tài khoản hoặc mật khẩu!");
                 return;
             }
 
-            // 🔥 FIX: Bắt trường hợp C# Serialize JSON chữ cái đầu viết Hoa (Token, Role)
             const token = res.data.token || res.data.Token;
             const role = res.data.role || res.data.Role;
             const refId = res.data.referenceId || res.data.ReferenceId;
+            const loggedUsername = res.data.username || res.data.Username || username.trim();
+            const fullName = res.data.fullName || res.data.FullName || '';
 
             if (!token) {
                 toast.error("Lỗi hệ thống: Máy chủ không trả về Token hợp lệ!");
                 return;
             }
 
-            // Lưu Token và Role vào kho chứa của trình duyệt
             localStorage.setItem('token', token)
             localStorage.setItem('role', role)
+            localStorage.setItem('username', loggedUsername)
+            localStorage.setItem('FullName', fullName)
 
-            // Lưu Mã Học Sinh (Nếu có) để dùng cho việc thi trực tuyến
             if (refId) localStorage.setItem('ReferenceId', refId)
+            else localStorage.removeItem('ReferenceId')
 
             toast.success(res.data.message || "Đăng nhập thành công!")
-            onLoginSuccess() // Báo cho App.tsx
+            onLoginSuccess()
 
         } catch (error) {
             if (axios.isAxiosError(error)) {
@@ -64,11 +64,9 @@ export default function Login({ onLoginSuccess }: { onLoginSuccess: () => void }
     return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 relative overflow-hidden p-4">
 
-            {/* 🔥 BACKGROUND DECORATION (Hiệu ứng ánh sáng nền mờ ảo) */}
             <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-gradient-to-br from-indigo-400 to-purple-400 rounded-full blur-[120px] opacity-40 mix-blend-multiply animate-pulse"></div>
             <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-gradient-to-br from-blue-400 to-emerald-400 rounded-full blur-[120px] opacity-40 mix-blend-multiply animate-pulse delay-1000"></div>
 
-            {/* MAIN LOGIN CARD */}
             <div className="w-full max-w-md p-8 md:p-10 space-y-8 bg-white/90 backdrop-blur-xl rounded-[2.5rem] shadow-2xl border border-white relative z-10 animate-in fade-in zoom-in-95 duration-700">
 
                 <div className="text-center space-y-3">

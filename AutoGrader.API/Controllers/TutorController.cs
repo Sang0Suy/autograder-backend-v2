@@ -31,7 +31,7 @@ namespace AutoGrader.API.Controllers
 
             var apiUrl = _configuration["GeminiAI:Url"];
             if (string.IsNullOrWhiteSpace(apiUrl))
-                apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=";
+                apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=";
 
             return (activeKey, apiUrl);
         }
@@ -110,7 +110,7 @@ namespace AutoGrader.API.Controllers
 
                 var jsonContent = new StringContent(JsonSerializer.Serialize(new { contents }), Encoding.UTF8, "application/json");
                 var client = _httpClientFactory.CreateClient("GeminiClient");
-                var response = await client.PostAsync($"{apiUrl}{activeKey}", jsonContent);
+                using var response = await client.PostAsync($"{apiUrl}{activeKey}", jsonContent);
                 var responseString = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
@@ -157,7 +157,7 @@ namespace AutoGrader.API.Controllers
 
                 var client = _httpClientFactory.CreateClient("GeminiClient");
                 var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                var response = await client.PostAsync($"{apiUrl}{activeKey}", content);
+                using var response = await client.PostAsync($"{apiUrl}{activeKey}", content);
                 var responseString = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)

@@ -2,10 +2,12 @@
 import axios from 'axios';
 import { Button } from "@/components/ui/button";
 import { toast } from 'sonner';
+import { useNavigate } from 'react-router-dom';
 import { Clock, UserCircle, CheckCircle2, ChevronRight, AlertTriangle, Loader2, FileText, CheckCircle } from 'lucide-react';
 
 interface Question {
     order: number;
+    questionType?: string;
     content: string;
     options: string;
     maxScore: number;
@@ -13,7 +15,7 @@ interface Question {
 
 interface Rubric {
     title: string;
-    examType: string;
+    examType?: string;
     questions: Question[];
 }
 
@@ -25,6 +27,7 @@ interface GradingResult {
 }
 
 export default function OnlineExam({ testId, studentCode }: { testId: string, studentCode: string }) {
+    const navigate = useNavigate();
     const [rubric, setRubric] = useState<Rubric | null>(null);
     const [answers, setAnswers] = useState<Record<number, string>>({});
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -54,7 +57,11 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
 
         } catch (error) {
             console.error(error);
-            toast.error("Lỗi khi nộp bài. Vui lòng thử lại!", { id: toastId });
+            let msg = "Lỗi khi nộp bài. Vui lòng thử lại!";
+            if (axios.isAxiosError(error)) {
+                msg = error.response?.data?.error || (typeof error.response?.data === 'string' ? error.response.data : msg);
+            }
+            toast.error(msg, { id: toastId });
         } finally {
             setIsSubmitting(false);
         }
@@ -65,9 +72,12 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
             setRubric(res.data);
 
             let minutes = 15;
-            if (res.data.examType.includes('45')) minutes = 45;
-            if (res.data.examType.includes('Thi')) minutes = 60;
+            const examType = res.data?.examType || '';
+            if (examType.includes('45')) minutes = 45;
+            if (examType.includes('Thi')) minutes = 60;
             setTimeLeft(minutes * 60);
+        }).catch(() => {
+            toast.error("Không thể tải đề thi. Vui lòng kiểm tra lại mã đề!");
         });
 
         const role = localStorage.getItem('role');
@@ -77,7 +87,7 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
 
         axios.get('/api/Students').then(res => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const stu = res.data.find((s: any) => s.studentCode.toLowerCase() === studentCode.toLowerCase());
+            const stu = res.data.find((s: any) => s.studentCode?.toLowerCase() === studentCode.toLowerCase());
             setStudentName(stu ? stu.fullName : fallbackName);
         }).catch(() => setStudentName(fallbackName));
 
@@ -108,8 +118,8 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
         return `${m}:${s}`;
     }
 
-    const handleSelect = (questionOrder: number, option: string) => {
-        setAnswers(prev => ({ ...prev, [questionOrder]: option }));
+    const handleSelect = (questionOrder: number, value: string) => {
+        setAnswers(prev => ({ ...prev, [questionOrder]: value }));
     };
 
     const scrollToQuestion = (order: number) => {
@@ -121,7 +131,6 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
         }
     };
 
-    // 🔥 GIAO DIỆN TẢI PHÒNG THI
     if (!rubric) return (
         <div className="flex flex-col items-center justify-center min-h-[80vh] animate-in fade-in duration-700 relative">
             <div className="fixed inset-0 -z-20 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-50 via-slate-50 to-blue-50/50 pointer-events-none"></div>
@@ -133,11 +142,9 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
         </div>
     );
 
-    // 🔥 GIAO DIỆN XEM ĐIỂM SAU KHI NỘP (GLASSMORPHISM MÀU EMERALD)
     if (result) {
         return (
             <div className="min-h-screen relative p-4 md:p-6 animate-in fade-in duration-700">
-                {/* Background trang xem điểm */}
                 <div className="fixed inset-0 -z-20 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-50 via-slate-50 to-teal-50/50 pointer-events-none"></div>
                 <div className="fixed top-[-10%] right-[-5%] w-[600px] h-[600px] bg-emerald-300/20 rounded-full blur-[120px] -z-10 pointer-events-none animate-pulse"></div>
 
@@ -165,7 +172,7 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                                         <div>
                                             <span className="font-black text-slate-800 text-lg">Câu {d.questionNumber} <span className="text-slate-400 text-sm font-bold">({d.awardedScore}đ)</span>:{' '}</span>
                                             <span className={`text-base block mt-1.5 leading-relaxed ${isCorrect ? "text-emerald-700 font-bold" : "text-red-600 font-medium"}`}>
-                                                {isCorrect ? `Chính xác! Bạn đã chọn đáp án ${d.recognizedText}` : `Sai (Bạn chọn: ${d.recognizedText}). ${d.aiFeedback}`}
+                                                {d.aiFeedback || (isCorrect ? `Chính xác! (${d.recognizedText})` : `Bài làm: ${d.recognizedText || 'Trống'}`)}
                                             </span>
                                         </div>
                                     </div>
@@ -174,7 +181,7 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                         </div>
 
                         <div className="mt-10 text-center pt-8 border-t border-slate-200/60">
-                            <Button size="lg" className="rounded-full bg-slate-800 hover:bg-slate-900 text-white px-12 h-14 text-lg font-bold shadow-lg transition-all" onClick={() => window.location.href = '/'}>
+                            <Button size="lg" className="rounded-full bg-slate-800 hover:bg-slate-900 text-white px-12 h-14 text-lg font-bold shadow-lg transition-all" onClick={() => navigate('/app')}>
                                 Rời khỏi phòng thi
                             </Button>
                         </div>
@@ -184,20 +191,17 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
         );
     }
 
-    const unAnsweredCount = rubric.questions.length - Object.keys(answers).length;
+    const answeredCount = Object.values(answers).filter(v => v && v.trim() !== '').length;
+    const unAnsweredCount = rubric.questions.length - answeredCount;
 
-    // 🔥 GIAO DIỆN LÀM BÀI CHÍNH
     return (
         <div className="min-h-screen relative max-w-7xl mx-auto p-4 md:p-6 animate-in fade-in duration-700">
-            {/* Background Phòng thi */}
             <div className="fixed inset-0 -z-20 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-50 via-slate-50 to-blue-50/50 pointer-events-none"></div>
             <div className="fixed top-[-10%] right-[-5%] w-[600px] h-[600px] bg-indigo-300/20 rounded-full blur-[120px] -z-10 pointer-events-none animate-pulse"></div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
 
-                {/* ================= CỘT TRÁI: ĐỀ THI ================= */}
                 <div className="flex-1 w-full space-y-6">
-                    {/* Header Bài thi */}
                     <div className="bg-white/70 backdrop-blur-xl p-6 md:p-8 rounded-[2rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/80 relative overflow-hidden">
                         <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-indigo-100 to-blue-50 rounded-full blur-3xl -z-10 opacity-70 translate-x-1/3 -translate-y-1/3"></div>
                         <h1 className="text-3xl md:text-4xl font-black text-indigo-900 mb-5 tracking-tight leading-tight drop-shadow-sm">{rubric.title}</h1>
@@ -214,9 +218,9 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                         </div>
                     </div>
 
-                    {/* Danh sách Câu hỏi */}
                     <div className="space-y-6">
                         {rubric.questions.map((q: Question) => {
+                            const isEssay = q.questionType === 'Essay';
                             const opts = (q.options || '|||').split('|');
                             const labels = ['A', 'B', 'C', 'D'];
 
@@ -234,52 +238,57 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                                         </span>
                                     </h3>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {labels.map((lbl, idx) => {
-                                            const isSelected = answers[q.order] === lbl;
-                                            return (
-                                                <label
-                                                    key={lbl}
-                                                    className={`flex items-center p-5 border-2 rounded-2xl cursor-pointer transition-all duration-200 group
-                                                        ${isSelected
-                                                            ? 'bg-indigo-50/80 border-indigo-400 shadow-sm backdrop-blur-sm'
-                                                            : 'bg-white/50 border-white hover:bg-white hover:border-indigo-200 hover:shadow-sm'}
-                                                    `}
-                                                >
-                                                    {/* Custom Radio Button */}
-                                                    <div className={`w-7 h-7 rounded-full border-2 flex items-center justify-center mr-4 shrink-0 transition-colors shadow-sm
-                                                        ${isSelected ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 bg-white group-hover:border-indigo-400'}
-                                                    `}>
-                                                        {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-white"></div>}
-                                                    </div>
+                                    {isEssay ? (
+                                        <textarea
+                                            rows={5}
+                                            placeholder="Nhập câu trả lời tự luận của bạn vào đây..."
+                                            value={answers[q.order] || ''}
+                                            onChange={(e) => handleSelect(q.order, e.target.value)}
+                                            className="w-full p-4 rounded-2xl border-2 border-slate-200 bg-white/80 focus:border-indigo-500 focus:outline-none text-base text-slate-800 leading-relaxed shadow-inner"
+                                        />
+                                    ) : (
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            {labels.map((lbl, idx) => {
+                                                const isSelected = answers[q.order] === lbl;
+                                                return (
+                                                    <label
+                                                        key={lbl}
+                                                        className={`flex items-center p-5 border-2 rounded-2xl cursor-pointer transition-all duration-200 group
+                                                            ${isSelected
+                                                                ? 'bg-indigo-50/80 border-indigo-400 shadow-sm backdrop-blur-sm'
+                                                                : 'bg-white/50 border-white hover:bg-white hover:border-indigo-200 hover:shadow-sm'}
+                                                        `}
+                                                    >
+                                                        <div className={`w-7 h-7 rounded-full border-2 flex items-center justify-center mr-4 shrink-0 transition-colors shadow-sm
+                                                            ${isSelected ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 bg-white group-hover:border-indigo-400'}
+                                                        `}>
+                                                            {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-white"></div>}
+                                                        </div>
 
-                                                    {/* Thẻ input gốc bị ẩn đi bằng class "hidden" - GIỮ NGUYÊN LOGIC NÀY */}
-                                                    <input
-                                                        type="radio"
-                                                        name={`question-${q.order}`}
-                                                        value={lbl}
-                                                        checked={isSelected}
-                                                        onChange={() => handleSelect(q.order, lbl)}
-                                                        className="hidden"
-                                                    />
+                                                        <input
+                                                            type="radio"
+                                                            name={`question-${q.order}`}
+                                                            value={lbl}
+                                                            checked={isSelected}
+                                                            onChange={() => handleSelect(q.order, lbl)}
+                                                            className="hidden"
+                                                        />
 
-                                                    <span className={`font-black mr-3 text-xl ${isSelected ? 'text-indigo-700' : 'text-slate-400'}`}>{lbl}.</span>
-                                                    <span className={`font-medium text-lg leading-relaxed ${isSelected ? 'text-indigo-900 font-bold' : 'text-slate-700'}`}>{opts[idx]}</span>
-                                                </label>
-                                            )
-                                        })}
-                                    </div>
+                                                        <span className={`font-black mr-3 text-xl ${isSelected ? 'text-indigo-700' : 'text-slate-400'}`}>{lbl}.</span>
+                                                        <span className={`font-medium text-lg leading-relaxed ${isSelected ? 'text-indigo-900 font-bold' : 'text-slate-700'}`}>{opts[idx]}</span>
+                                                    </label>
+                                                )
+                                            })}
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}
                     </div>
                 </div>
 
-                {/* ================= CỘT PHẢI: BẢNG ĐIỀU HƯỚNG ================= */}
-                {/* 🔥 ĐÃ FIX LỖI STICKY TẠI ĐÂY: Thêm h-fit, max-h, overflow-y-auto */}
                 <div className="w-full lg:w-[360px] shrink-0 bg-white/70 backdrop-blur-xl p-6 rounded-[2rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/80 lg:sticky lg:top-6 z-10 h-fit max-h-[calc(100vh-3rem)] overflow-y-auto custom-scrollbar">
 
-                    {/* Đồng hồ */}
                     <div className={`flex flex-col items-center justify-center p-6 rounded-[1.5rem] border-2 mb-8 shadow-inner transition-colors backdrop-blur-sm
                         ${timeLeft !== null && timeLeft <= 60
                             ? 'bg-red-500/10 text-red-600 border-red-500/50 animate-pulse'
@@ -296,14 +305,13 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                     <div className="flex items-center justify-between mb-5 border-b border-slate-200/60 pb-4">
                         <span className="font-bold text-slate-700 text-lg">Bảng câu hỏi:</span>
                         <span className="bg-indigo-100/80 text-indigo-700 px-3 py-1 rounded-full font-bold text-sm border border-indigo-200/60 shadow-sm backdrop-blur-sm">
-                            Đã làm {Object.keys(answers).length}/{rubric.questions.length}
+                            Đã làm {answeredCount}/{rubric.questions.length}
                         </span>
                     </div>
 
-                    {/* Lưới các nút câu hỏi */}
                     <div className="grid grid-cols-5 gap-3 mb-8">
                         {rubric.questions.map(q => {
-                            const isAnswered = !!answers[q.order];
+                            const isAnswered = !!(answers[q.order] && answers[q.order].trim() !== '');
                             return (
                                 <button
                                     key={q.order}
@@ -330,12 +338,10 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                 </div>
             </div>
 
-            {/* ================= MODAL XÁC NHẬN REVIEW TRƯỚC KHI NỘP ================= */}
             {showReviewModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
                     <div className="bg-white/95 backdrop-blur-xl rounded-[2rem] shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 border border-white p-0">
 
-                        {/* Header Modal */}
                         <div className="p-6 md:p-8 border-b border-slate-200/60 bg-white/50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <div>
                                 <h2 className="text-2xl font-black text-slate-800 tracking-tight">Kiểm tra trước khi nộp</h2>
@@ -352,11 +358,13 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                             )}
                         </div>
 
-                        {/* Body Modal (Cuộn được) */}
                         <div className="p-6 md:p-8 overflow-y-auto flex-1 bg-slate-50/50 custom-scrollbar">
                             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-4">
                                 {rubric.questions.map(q => {
-                                    const ans = answers[q.order];
+                                    const rawAns = answers[q.order]?.trim() || '';
+                                    const displayAns = q.questionType === 'Essay'
+                                        ? (rawAns ? 'Đã viết' : '--')
+                                        : (rawAns || '--');
                                     return (
                                         <button
                                             key={q.order}
@@ -365,14 +373,14 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                                                 scrollToQuestion(q.order);
                                             }}
                                             className={`flex flex-col items-center justify-center p-3.5 rounded-2xl border-2 transition-all hover:scale-105 shadow-sm backdrop-blur-sm
-                                                ${!ans
+                                                ${!rawAns
                                                     ? 'border-red-300 bg-red-50 hover:border-red-400'
                                                     : 'border-white bg-white/80 hover:border-indigo-300 hover:bg-white'}
                                             `}
                                         >
                                             <span className="font-bold text-slate-500 text-sm mb-1">Câu {q.order}</span>
-                                            <span className={`font-black text-2xl ${ans ? 'text-indigo-600' : 'text-red-500'}`}>
-                                                {ans || '--'}
+                                            <span className={`font-black text-xl ${rawAns ? 'text-indigo-600' : 'text-red-500'}`}>
+                                                {displayAns}
                                             </span>
                                         </button>
                                     )
@@ -380,7 +388,6 @@ export default function OnlineExam({ testId, studentCode }: { testId: string, st
                             </div>
                         </div>
 
-                        {/* Footer Modal */}
                         <div className="p-6 border-t border-slate-200/60 bg-white/50 flex flex-col sm:flex-row justify-end gap-4 rounded-b-[2rem]">
                             <Button variant="outline" size="lg" className="rounded-full border-slate-300 font-bold hover:bg-slate-100 bg-white/80 px-8 h-12 shadow-sm text-base" onClick={() => setShowReviewModal(false)}>
                                 Quay lại làm tiếp

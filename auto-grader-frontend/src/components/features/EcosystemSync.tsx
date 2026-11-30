@@ -14,7 +14,6 @@ interface Platform {
     isConnected: boolean;
     lastSync?: string;
     isBeta: boolean;
-    oauthUrl?: string;
 }
 
 interface StudentResult {
@@ -23,6 +22,7 @@ interface StudentResult {
     totalScore: number;
     gradedAt: string;
     isGraded: boolean;
+    gradingDetails?: unknown[];
 }
 
 export default function EcosystemSync() {
@@ -59,13 +59,14 @@ export default function EcosystemSync() {
         }
     ]);
 
-    // ✅ Tính năng THẬT: Xuất điểm ra file Excel để tự nhập vào LMS
     const handleExportToExcel = useCallback(async () => {
         setIsExporting(true);
         const toastId = toast.loading('Đang xuất dữ liệu điểm số...');
         try {
             const res = await axios.get<StudentResult[]>('/api/StudentResults');
-            const results = (res.data ?? []).filter(r => r.isGraded);
+            const results = (res.data ?? []).filter(
+                r => r.isGraded || (Array.isArray(r.gradingDetails) && r.gradingDetails.length > 0)
+            );
 
             if (results.length === 0) {
                 toast.warning('Chưa có bài thi nào đã chấm để xuất.', { id: toastId });
@@ -81,10 +82,7 @@ export default function EcosystemSync() {
             }));
 
             const ws = XLSX.utils.json_to_sheet(rows);
-            // Tự động điều chỉnh độ rộng cột
-            ws['!cols'] = [
-                { wch: 6 }, { wch: 15 }, { wch: 30 }, { wch: 12 }, { wch: 20 }
-            ];
+            ws['!cols'] = [{ wch: 6 }, { wch: 15 }, { wch: 30 }, { wch: 12 }, { wch: 20 }];
 
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, 'Bảng Điểm');
@@ -106,12 +104,10 @@ export default function EcosystemSync() {
             setPlatforms(prev => prev.map(p => p.id === id ? { ...p, isConnected: false, lastSync: undefined } : p));
             toast.info(`Đã ngắt kết nối với ${platform.name}.`);
         } else {
-            // Giải thích rõ đây là Beta, chưa có OAuth thật
             toast.info(
-                `Tính năng kết nối ${platform.name} đang trong giai đoạn Beta.\nHãy dùng nút "Xuất Excel" bên dưới để xuất điểm, rồi nhập thủ công vào ${platform.name}.`,
+                `Tính năng kết nối ${platform.name} đang trong giai đoạn Beta.\nHãy dùng nút "Xuất Excel" để xuất điểm rồi nhập vào ${platform.name}.`,
                 { duration: 5000 }
             );
-            // Vẫn set connected để UI hiển thị "đã kết nối" cho demo/đồ án
             setPlatforms(prev => prev.map(p => p.id === id ? { ...p, isConnected: true, lastSync: 'Chưa đồng bộ' } : p));
         }
     };
@@ -149,7 +145,6 @@ export default function EcosystemSync() {
 
     return (
         <div className="space-y-6">
-            {/* Header & action buttons */}
             <div className="bg-white/80 backdrop-blur-md rounded-3xl border border-white shadow-sm p-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-2">
                     <div className="flex items-center gap-3">
@@ -160,7 +155,6 @@ export default function EcosystemSync() {
                         </div>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
-                        {/* ✅ Nút THẬT — Xuất Excel */}
                         <Button
                             onClick={handleExportToExcel}
                             disabled={isExporting}
@@ -169,7 +163,6 @@ export default function EcosystemSync() {
                             <FileSpreadsheet className="w-4 h-4 mr-2" />
                             {isExporting ? 'Đang xuất...' : 'Xuất Excel'}
                         </Button>
-                        {/* Beta buttons */}
                         <Button
                             variant="outline"
                             onClick={() => handleSync('pull')}
@@ -190,14 +183,12 @@ export default function EcosystemSync() {
                         </Button>
                     </div>
                 </div>
-                {/* Hướng dẫn thực tế */}
                 <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-sm text-amber-800">
                     <strong>💡 Hướng dẫn tích hợp LMS:</strong> Nhấn <strong>Xuất Excel</strong> để tải file điểm (.xlsx), sau đó nhập thủ công vào Google Classroom / Teams / Moodle.
                     Tính năng kết nối OAuth trực tiếp đang trong giai đoạn <span className="bg-amber-200 px-1.5 py-0.5 rounded font-bold">Beta</span>.
                 </div>
             </div>
 
-            {/* Platform cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {platforms.map(platform => (
                     <div
@@ -245,7 +236,6 @@ export default function EcosystemSync() {
                 ))}
             </div>
 
-            {/* Security card */}
             <div className="bg-white/80 backdrop-blur-md rounded-3xl border border-white shadow-sm p-6">
                 <h3 className="font-black text-slate-800 mb-4 flex items-center gap-2">
                     🔐 Bảo Mật & API Webhook
