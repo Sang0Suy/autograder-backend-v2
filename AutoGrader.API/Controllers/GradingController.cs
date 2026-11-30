@@ -23,6 +23,7 @@ namespace AutoGrader.API.Controllers
         private readonly ITaskCancellationManager _cancelManager;
         private readonly IRepository<Student> _studentRepo;
         private readonly IRepository<StudentProfile> _profileRepo;
+        private readonly IRepository<SubmissionSession> _sessionRepo;
 
         public GradingController(
             IGradingWorkflowService workflowService,
@@ -30,7 +31,8 @@ namespace AutoGrader.API.Controllers
             IRubricService rubricService,
             ITaskCancellationManager cancelManager,
             IRepository<Student> studentRepo,
-            IRepository<StudentProfile> profileRepo)
+            IRepository<StudentProfile> profileRepo,
+            IRepository<SubmissionSession> sessionRepo)
         {
             _workflowService = workflowService;
             _resultRepo = resultRepo;
@@ -38,28 +40,61 @@ namespace AutoGrader.API.Controllers
             _cancelManager = cancelManager;
             _studentRepo = studentRepo;
             _profileRepo = profileRepo;
+            _sessionRepo = sessionRepo;
         }
 
-        private bool IsStudentSubmissionAuthorized(string? requestedStudentCode, out IActionResult? errorResult)
+        private async Task<(bool allowed, IActionResult? errorResult)> CheckStudentSubmissionAuthorizedAsync(
+            string? requestedStudentCode,
+            string? testId,
+            bool requireOpenStationSession)
         {
-            errorResult = null;
-            if (!User.IsInRole(AppRoles.Student)) return true;
+            if (!User.IsInRole(AppRoles.Student)) return (true, null);
 
             if (string.Equals(requestedStudentCode, "AUTO", StringComparison.OrdinalIgnoreCase))
             {
-                errorResult = StatusCode(403, "Học sinh không được dùng tính năng chấm tự động hàng loạt.");
-                return false;
+                return (false, StatusCode(403, "Học sinh không được dùng tính năng chấm tự động hàng loạt."));
             }
 
             var myStudentCode = User.FindFirst("ReferenceId")?.Value;
             if (string.IsNullOrWhiteSpace(myStudentCode) ||
                 !string.Equals(myStudentCode.Trim(), requestedStudentCode?.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                errorResult = StatusCode(403, "Gian lận! Bạn không có quyền nộp bài thay cho học sinh khác.");
-                return false;
+                return (false, StatusCode(403, "Gian lận! Bạn không có quyền nộp bài thay cho học sinh khác."));
             }
 
-            return true;
+            if (requireOpenStationSession)
+            {
+                var students = await _studentRepo.GetAllAsync();
+                var student = students.FirstOrDefault(s =>
+                    !string.IsNullOrWhiteSpace(s.StudentCode) &&
+                    s.StudentCode.Trim().Equals(myStudentCode.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (student == null || string.IsNullOrWhiteSpace(student.ClassName))
+                {
+                    return (false, StatusCode(403, "Không tìm thấy thông tin lớp học của bạn."));
+                }
+
+                var sessions = await _sessionRepo.GetAllAsync();
+                var now = DateTime.UtcNow;
+                var openSession = sessions.FirstOrDefault(s =>
+                    s.IsOpen &&
+                    !string.IsNullOrWhiteSpace(s.ClassName) &&
+                    s.ClassName.Trim().Equals(student.ClassName.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    (!s.ExpiresAt.HasValue || s.ExpiresAt.Value > now));
+
+                if (openSession == null)
+                {
+                    return (false, StatusCode(403, $"Trạm Nộp Bài cho lớp {student.ClassName} hiện đang đóng. Vui lòng chờ giáo viên mở."));
+                }
+
+                if (!string.IsNullOrWhiteSpace(openSession.AllowedRubricId) &&
+                    !string.Equals(openSession.AllowedRubricId.Trim(), testId?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, StatusCode(403, "Đề thi này không thuộc đợt nộp bài giáo viên đang mở cho lớp bạn."));
+                }
+            }
+
+            return (true, null);
         }
 
         [HttpGet("results")]
@@ -106,8 +141,8 @@ namespace AutoGrader.API.Controllers
             if (string.IsNullOrEmpty(request.TestId)) return BadRequest("Không có thông tin mã đề thi.");
             if (string.IsNullOrEmpty(request.StudentCode)) return BadRequest("Không có thông tin mã học sinh.");
 
-            if (!IsStudentSubmissionAuthorized(request.StudentCode, out var errorResult))
-                return errorResult!;
+            var (allowed, errorResult) = await CheckStudentSubmissionAuthorizedAsync(request.StudentCode, request.TestId, requireOpenStationSession: true);
+            if (!allowed) return errorResult!;
 
             try
             {
@@ -159,8 +194,8 @@ namespace AutoGrader.API.Controllers
             if (request.ImageFile == null || request.ImageFile.Length == 0) return BadRequest("Vui lòng đính kèm ảnh phiếu trắc nghiệm.");
             if (string.IsNullOrEmpty(request.TestId) || string.IsNullOrEmpty(request.StudentCode)) return BadRequest("Thiếu thông tin mã đề thi hoặc mã học sinh.");
 
-            if (!IsStudentSubmissionAuthorized(request.StudentCode, out var errorResult))
-                return errorResult!;
+            var (allowed, errorResult) = await CheckStudentSubmissionAuthorizedAsync(request.StudentCode, request.TestId, requireOpenStationSession: true);
+            if (!allowed) return errorResult!;
 
             try
             {
@@ -196,8 +231,8 @@ namespace AutoGrader.API.Controllers
             if (string.IsNullOrEmpty(request.TestId) || string.IsNullOrEmpty(request.StudentCode))
                 return BadRequest(new { error = "Thiếu thông tin mã đề thi hoặc mã học sinh." });
 
-            if (!IsStudentSubmissionAuthorized(request.StudentCode, out var errorResult))
-                return errorResult!;
+            var (allowed, errorResult) = await CheckStudentSubmissionAuthorizedAsync(request.StudentCode, request.TestId, requireOpenStationSession: false);
+            if (!allowed) return errorResult!;
 
             try
             {
@@ -225,8 +260,8 @@ namespace AutoGrader.API.Controllers
             if (string.IsNullOrEmpty(request.TestId) || string.IsNullOrEmpty(request.StudentCode))
                 return BadRequest(new { error = "Thiếu thông tin mã đề thi hoặc mã học sinh." });
 
-            if (!IsStudentSubmissionAuthorized(request.StudentCode, out var errorResult))
-                return errorResult!;
+            var (allowed, errorResult) = await CheckStudentSubmissionAuthorizedAsync(request.StudentCode, request.TestId, requireOpenStationSession: true);
+            if (!allowed) return errorResult!;
 
             try
             {

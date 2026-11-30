@@ -1,7 +1,9 @@
-﻿import { useState, useEffect } from 'react'
-import { applySavedTheme } from './lib/themes'
+﻿import { useState, useEffect, useRef } from 'react'
 import { Button } from "@/components/ui/button"
-import { LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert, Database } from "lucide-react"
+import {
+    LogOut, PlayCircle, UserCircle, Star, Cloud, ShieldAlert,
+    Database, ChevronDown, BookOpen, Users, FileCheck2, UploadCloud, Camera
+} from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import Login from './pages/Login'
@@ -23,10 +25,13 @@ import NotificationBell from './components/features/NotificationBell';
 import OfflineScanner from './components/features/OfflineScanner';
 import EcosystemSync from './components/features/EcosystemSync';
 import SupportChatbot from './components/features/SupportChatbot';
+import { applySavedTheme } from './lib/themes';
+import axios from 'axios';
 
-type TabType = 'upload' | 'rubric' | 'questionBank' | 'history' | 'class' | 'account' | 'plagiarism' | 'scanner' | 'sync';
+// Gom gọn thành 5 nhóm chức năng rõ ràng
+type TabType = 'upload' | 'examHub' | 'class' | 'resultsHub' | 'account' | 'scanner' | 'sync';
 
-const STAFF_ONLY_TABS: TabType[] = ['rubric', 'questionBank', 'account', 'plagiarism', 'sync'];
+const STAFF_ONLY_TABS: TabType[] = ['examHub', 'account', 'scanner', 'sync'];
 
 function getSafeUsername(): string {
     const stored = localStorage.getItem('username');
@@ -55,19 +60,30 @@ function MainApp() {
     const isStudent = userRole === 'Student';
 
     const [activeTab, setActiveTab] = useState<TabType>(() => {
-        const saved = (localStorage.getItem('currentTab') as TabType) || 'upload';
-        if ((localStorage.getItem('role') || '') === 'Student' && STAFF_ONLY_TABS.includes(saved)) {
-            return 'upload';
+        const saved = (localStorage.getItem('currentTab') as TabType) || (isStudent ? 'class' : 'upload');
+        if (isStudent && STAFF_ONLY_TABS.includes(saved)) {
+            return 'class';
+        }
+        if (!['upload', 'examHub', 'class', 'resultsHub', 'account', 'scanner', 'sync'].includes(saved)) {
+            return isStudent ? 'class' : 'upload';
         }
         return saved;
     })
+
+    // Sub-tab bên trong nhóm Đề Thi & Kết Quả
+    const [examSubTab, setExamSubTab] = useState<'rubric' | 'questionBank'>('rubric');
+    const [resultsSubTab, setResultsSubTab] = useState<'history' | 'plagiarism'>('history');
+    const [isToolsOpen, setIsToolsOpen] = useState(false);
+    const toolsMenuRef = useRef<HTMLDivElement>(null);
+
+    // Hiển thị badge "Đang mở" cho Học sinh nếu giáo viên đang mở Trạm Nộp Bài của lớp
+    const [studentStationOpen, setStudentStationOpen] = useState(false);
 
     const isOnlineExamMode = location.pathname.startsWith('/thi-truc-tuyen/') && !!routeExamId;
     const examTestId = routeExamId || '';
 
     const [isExamModalOpen, setIsExamModalOpen] = useState(false);
     const [examCode, setExamCode] = useState('');
-
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
 
@@ -77,8 +93,26 @@ function MainApp() {
         }
     }, [isAuthenticated]);
 
+    useEffect(() => {
+        if (!isAuthenticated || !isStudent) return;
+        axios.get('/api/SubmissionSessions/status')
+            .then(res => setStudentStationOpen(!!res.data?.canSubmit))
+            .catch(() => setStudentStationOpen(false));
+    }, [isAuthenticated, isStudent]);
+
+    useEffect(() => {
+        const onClickOutside = (e: MouseEvent) => {
+            if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+                setIsToolsOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onClickOutside);
+        return () => document.removeEventListener('mousedown', onClickOutside);
+    }, []);
+
     const switchTab = (tab: TabType) => {
         setActiveTab(tab);
+        setIsToolsOpen(false);
         localStorage.setItem('currentTab', tab);
     }
 
@@ -130,6 +164,7 @@ function MainApp() {
 
     const resolvedUsername = getSafeUsername();
     const resolvedFullName = localStorage.getItem('FullName') || '';
+    const isToolTabActive = activeTab === 'account' || activeTab === 'scanner' || activeTab === 'sync';
 
     return (
         <div className="min-h-screen relative text-slate-900 p-4 md:p-8 print:p-0 print:bg-white">
@@ -140,150 +175,207 @@ function MainApp() {
 
             <div className="max-w-[1400px] mx-auto space-y-6 print:space-y-0 relative z-10">
 
-                <div className="sticky top-2 md:top-4 z-50 flex flex-col xl:flex-row items-center justify-between bg-white/80 backdrop-blur-2xl p-4 md:p-6 rounded-[2rem] shadow-[0_10px_40px_rgb(0,0,0,0.08)] border border-white print:hidden relative gap-4 md:gap-6 transition-all">
+                {/* HEADER TINH GỌN */}
+                <div className="sticky top-2 md:top-4 z-50 flex flex-col lg:flex-row items-center justify-between bg-white/85 backdrop-blur-2xl p-4 md:px-6 md:py-4 rounded-[2rem] shadow-[0_10px_40px_rgb(0,0,0,0.08)] border border-white print:hidden relative gap-3 transition-all">
 
-                    <div className="absolute inset-0 rounded-[2rem] overflow-hidden pointer-events-none -z-10">
-                        <div className="absolute top-0 left-0 w-64 h-64 bg-gradient-to-br from-indigo-100 to-blue-50 rounded-full blur-3xl opacity-70 -translate-x-1/3 -translate-y-1/3"></div>
-                    </div>
-
-                    <div className="flex items-center justify-between w-full xl:w-auto">
+                    <div className="flex items-center justify-between w-full lg:w-auto">
                         <div className="cursor-pointer" onClick={() => navigate('/')}>
-                            <h1 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
-                                AutoGrader System <span className="inline-block animate-bounce ml-1">🤖</span>
+                            <h1 className="text-xl md:text-2xl font-black text-slate-800 tracking-tight">
+                                AutoGrader <span className="inline-block ml-0.5">🤖</span>
                             </h1>
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 mt-1.5">
-                                <p className="text-slate-500 font-medium text-sm whitespace-nowrap">Hệ thống tự động chấm điểm bằng AI</p>
-                                <span className="px-3 py-1 bg-indigo-100/80 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200/60 shadow-sm backdrop-blur-sm w-fit">
-                                    Quyền: {userRole || 'Chưa xác định'}
+                            <div className="flex items-center gap-2 mt-0.5">
+                                <span className="px-2.5 py-0.5 bg-indigo-100/80 text-indigo-700 text-[11px] font-bold rounded-md border border-indigo-200/60">
+                                    {userRole || 'User'}
                                 </span>
+                                <span className="text-slate-400 text-xs font-medium hidden sm:inline">Chấm điểm AI thông minh</span>
                             </div>
                         </div>
-                        <Button variant="ghost" onClick={handleLogout} className="xl:hidden text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-full w-12 h-12 p-0 flex items-center justify-center">
-                            <LogOut className="w-5 h-5" />
-                        </Button>
+
+                        <div className="flex lg:hidden items-center gap-1">
+                            <NotificationBell />
+                            <Button variant="ghost" size="icon" onClick={() => setIsProfileModalOpen(true)} className="text-indigo-600 rounded-full">
+                                <UserCircle className="w-5 h-5" />
+                            </Button>
+                            <Button variant="ghost" size="icon" onClick={handleLogout} className="text-slate-500 hover:text-red-600 rounded-full">
+                                <LogOut className="w-5 h-5" />
+                            </Button>
+                        </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-center xl:justify-end gap-2.5 w-full xl:w-auto">
+                    {/* MENU CHÍNH ĐÃ RÚT GỌN */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 w-full lg:w-auto">
 
                         {isStudent && (
                             <Button
                                 onClick={() => setIsExamModalOpen(true)}
-                                className="rounded-full px-6 font-bold shadow-md transition-all duration-300 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-none transform hover:scale-105"
+                                className="rounded-full px-5 font-bold shadow-md bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-none"
                             >
-                                <PlayCircle className="w-5 h-5 mr-2" /> Vào Phòng Thi
+                                <PlayCircle className="w-4 h-4 mr-1.5" /> Vào Phòng Thi
+                            </Button>
+                        )}
+
+                        {isStudent && (
+                            <Button
+                                onClick={() => switchTab('class')}
+                                className={`rounded-full px-5 font-bold shadow-sm transition-all ${activeTab === 'class' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
+                                variant={activeTab === 'class' ? 'default' : 'outline'}
+                            >
+                                Bảng Điểm Của Tôi
                             </Button>
                         )}
 
                         <Button
                             onClick={() => switchTab('upload')}
-                            className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'upload' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
+                            className={`rounded-full px-5 font-bold shadow-sm transition-all ${activeTab === 'upload' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
                             variant={activeTab === 'upload' ? 'default' : 'outline'}
                         >
+                            <UploadCloud className="w-4 h-4 mr-1.5" />
                             Trạm Nộp Bài
-                        </Button>
-
-                        <Button
-                            onClick={() => switchTab('class')}
-                            className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'class' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                            variant={activeTab === 'class' ? 'default' : 'outline'}
-                        >
-                            {isStudent ? 'Bảng Điểm Của Tôi' : 'Quản Lý Lớp Học'}
+                            {isStudent && studentStationOpen && (
+                                <span className="ml-2 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="Giáo viên đang mở" />
+                            )}
                         </Button>
 
                         {isStaff && (
                             <Button
-                                onClick={() => switchTab('rubric')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'rubric' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                                variant={activeTab === 'rubric' ? 'default' : 'outline'}
+                                onClick={() => switchTab('examHub')}
+                                className={`rounded-full px-5 font-bold shadow-sm transition-all ${activeTab === 'examHub' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
+                                variant={activeTab === 'examHub' ? 'default' : 'outline'}
                             >
-                                Quản Lý Barem
+                                <BookOpen className="w-4 h-4 mr-1.5" /> Đề Thi &amp; Barem
                             </Button>
                         )}
 
                         {isStaff && (
                             <Button
-                                onClick={() => switchTab('questionBank')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'questionBank' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                                variant={activeTab === 'questionBank' ? 'default' : 'outline'}
+                                onClick={() => switchTab('class')}
+                                className={`rounded-full px-5 font-bold shadow-sm transition-all ${activeTab === 'class' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
+                                variant={activeTab === 'class' ? 'default' : 'outline'}
                             >
-                                <Database className="w-4 h-4 mr-2" /> Ngân Hàng Đề
+                                <Users className="w-4 h-4 mr-1.5" /> Lớp Học
                             </Button>
                         )}
 
                         <Button
-                            onClick={() => switchTab('history')}
-                            className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'history' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                            variant={activeTab === 'history' ? 'default' : 'outline'}
+                            onClick={() => switchTab('resultsHub')}
+                            className={`rounded-full px-5 font-bold shadow-sm transition-all ${activeTab === 'resultsHub' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
+                            variant={activeTab === 'resultsHub' ? 'default' : 'outline'}
                         >
-                            {isStudent ? 'Lịch Sử Của Tôi' : 'Lịch Sử Chấm Bài'}
+                            <FileCheck2 className="w-4 h-4 mr-1.5" />
+                            {isStudent ? 'Lịch Sử Của Tôi' : 'Kết Quả & Duyệt'}
                         </Button>
 
+                        {/* DROPDOWN CÔNG CỤ MỞ RỘNG CHO GIÁO VIÊN / ADMIN */}
                         {isStaff && (
-                            <Button
-                                onClick={() => switchTab('account')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'account' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                                variant={activeTab === 'account' ? 'default' : 'outline'}
-                            >
-                                Quản Lý Tài Khoản
-                            </Button>
-                        )}
+                            <div className="relative" ref={toolsMenuRef}>
+                                <Button
+                                    type="button"
+                                    onClick={() => setIsToolsOpen(prev => !prev)}
+                                    className={`rounded-full px-5 font-bold shadow-sm transition-all ${isToolTabActive ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-none' : 'bg-white/70 text-slate-600 hover:bg-white border-white'}`}
+                                    variant={isToolTabActive ? 'default' : 'outline'}
+                                >
+                                    Công Cụ <ChevronDown className="w-4 h-4 ml-1" />
+                                </Button>
 
-                        {isStaff && (
-                            <Button
-                                onClick={() => switchTab('plagiarism')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'plagiarism' ? 'bg-gradient-to-r from-red-500 to-rose-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-red-50 hover:text-red-600 border-white'}`}
-                                variant={activeTab === 'plagiarism' ? 'default' : 'outline'}
-                            >
-                                <ShieldAlert className={`w-4 h-4 mr-2 ${activeTab === 'plagiarism' ? 'text-white' : 'text-red-500'}`} /> Duyệt Vi Phạm
-                            </Button>
+                                {isToolsOpen && (
+                                    <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-100 py-2 z-50">
+                                        <button
+                                            type="button"
+                                            onClick={() => switchTab('account')}
+                                            className="w-full px-4 py-2.5 text-left text-sm font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 flex items-center gap-2.5"
+                                        >
+                                            <Users className="w-4 h-4" /> Quản Lý Tài Khoản
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => switchTab('scanner')}
+                                            className="w-full px-4 py-2.5 text-left text-sm font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 flex items-center gap-2.5"
+                                        >
+                                            <Camera className="w-4 h-4" /> Máy Quét Offline
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => switchTab('sync')}
+                                            className="w-full px-4 py-2.5 text-left text-sm font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 flex items-center gap-2.5"
+                                        >
+                                            <Cloud className="w-4 h-4" /> Đồng Bộ LMS (Beta)
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         )}
+                    </div>
 
-                        <Button
-                            onClick={() => switchTab('scanner')}
-                            className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'scanner' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                            variant={activeTab === 'scanner' ? 'default' : 'outline'}
-                        >
-                            📸 Máy Quét Offline
+                    {/* TIỆN ÍCH GÓC PHẢI */}
+                    <div className="hidden lg:flex items-center pl-3 border-l border-slate-200/60 gap-1.5 relative z-50 shrink-0">
+                        <Button variant="ghost" onClick={() => setIsFeedbackModalOpen(true)} className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-full font-bold px-3 text-xs">
+                            <Star className="w-4 h-4 mr-1" /> Đánh giá
                         </Button>
-
-                        {isStaff && (
-                            <Button
-                                onClick={() => switchTab('sync')}
-                                className={`rounded-full px-6 font-bold shadow-sm transition-all duration-300 ${activeTab === 'sync' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md transform scale-105 border-none' : 'bg-white/60 text-slate-600 hover:bg-white border-white'}`}
-                                variant={activeTab === 'sync' ? 'default' : 'outline'}
-                            >
-                                <Cloud className="w-4 h-4 mr-2" /> Đồng Bộ LMS
-                            </Button>
-                        )}
-
-                        <div className="hidden xl:flex items-center pl-4 ml-2 border-l border-slate-200/60 gap-2 relative z-50">
-                            <Button variant="ghost" onClick={() => setIsFeedbackModalOpen(true)} className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-full font-bold px-4">
-                                <Star className="w-4 h-4 mr-2" /> Đánh giá
-                            </Button>
-
-                            <NotificationBell />
-
-                            <Button variant="ghost" onClick={() => setIsProfileModalOpen(true)} className="text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-full font-bold px-4">
-                                <UserCircle className="w-4 h-4 mr-2" /> Hồ sơ
-                            </Button>
-
-                            <Button variant="ghost" onClick={handleLogout} className="text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-full font-bold px-4">
-                                <LogOut className="w-4 h-4 mr-2" /> Đăng xuất
-                            </Button>
-                        </div>
+                        <NotificationBell />
+                        <Button variant="ghost" onClick={() => setIsProfileModalOpen(true)} className="text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-full font-bold px-3 text-xs">
+                            <UserCircle className="w-4 h-4 mr-1" /> Hồ sơ
+                        </Button>
+                        <Button variant="ghost" onClick={handleLogout} className="text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-full font-bold px-3 text-xs">
+                            <LogOut className="w-4 h-4 mr-1" /> Thoát
+                        </Button>
                     </div>
                 </div>
 
+                {/* NỘI DUNG TỪNG TAB */}
                 <div className="min-h-[600px] print:p-0 print:border-none print:shadow-none print:bg-white animate-in slide-in-from-bottom-4 duration-500 fade-in">
                     {activeTab === 'upload' && <UploadStation />}
-                    {activeTab === 'rubric' && isStaff && <RubricManager />}
-                    {activeTab === 'questionBank' && isStaff && <QuestionBankManager />}
-                    {activeTab === 'history' && <GradingHistory />}
+
+                    {activeTab === 'examHub' && isStaff && (
+                        <div className="space-y-4">
+                            <div className="flex items-center gap-2 bg-white/80 backdrop-blur-md p-1.5 rounded-full w-fit border border-white shadow-sm">
+                                <button
+                                    type="button"
+                                    onClick={() => setExamSubTab('rubric')}
+                                    className={`px-5 py-2 rounded-full text-sm font-bold transition-all ${examSubTab === 'rubric' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}
+                                >
+                                    Quản Lý Barem &amp; Tạo Đề
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setExamSubTab('questionBank')}
+                                    className={`px-5 py-2 rounded-full text-sm font-bold transition-all flex items-center gap-1.5 ${examSubTab === 'questionBank' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}
+                                >
+                                    <Database className="w-4 h-4" /> Ngân Hàng Đề
+                                </button>
+                            </div>
+                            {examSubTab === 'rubric' ? <RubricManager /> : <QuestionBankManager />}
+                        </div>
+                    )}
+
                     {activeTab === 'class' && isStudent && <StudentDashboard />}
                     {activeTab === 'class' && isStaff && <ClassManager />}
-                    {activeTab === 'plagiarism' && isStaff && <PlagiarismDashboard />}
+
+                    {activeTab === 'resultsHub' && (
+                        <div className="space-y-4">
+                            {isStaff && (
+                                <div className="flex items-center gap-2 bg-white/80 backdrop-blur-md p-1.5 rounded-full w-fit border border-white shadow-sm">
+                                    <button
+                                        type="button"
+                                        onClick={() => setResultsSubTab('history')}
+                                        className={`px-5 py-2 rounded-full text-sm font-bold transition-all ${resultsSubTab === 'history' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    >
+                                        Lịch Sử Chấm Bài
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setResultsSubTab('plagiarism')}
+                                        className={`px-5 py-2 rounded-full text-sm font-bold transition-all flex items-center gap-1.5 ${resultsSubTab === 'plagiarism' ? 'bg-rose-600 text-white shadow' : 'text-slate-600 hover:bg-rose-50 hover:text-rose-600'}`}
+                                    >
+                                        <ShieldAlert className="w-4 h-4" /> Duyệt Vi Phạm
+                                    </button>
+                                </div>
+                            )}
+                            {(!isStaff || resultsSubTab === 'history') ? <GradingHistory /> : <PlagiarismDashboard />}
+                        </div>
+                    )}
+
                     {activeTab === 'account' && isStaff && <AccountManager />}
-                    {activeTab === 'scanner' && <OfflineScanner />}
+                    {activeTab === 'scanner' && isStaff && <OfflineScanner />}
                     {activeTab === 'sync' && isStaff && <EcosystemSync />}
                 </div>
             </div>
